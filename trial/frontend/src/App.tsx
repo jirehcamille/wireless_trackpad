@@ -1,6 +1,14 @@
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
+
+import {
+  DEFAULT_SETTINGS,
+  loadSettings,
+  saveSettings,
+} from './services/settings'
+
+import type { TrackpadSettings } from './types/device'
 
 type Page =
   | 'Dashboard'
@@ -11,15 +19,13 @@ type Page =
 function App() {
   const [activePage, setActivePage] = useState<Page>('Dashboard')
 
-  const [pointerSpeed, setPointerSpeed] = useState(5)
-  const [tapToClick, setTapToClick] = useState(true)
-  const [naturalScrolling, setNaturalScrolling] = useState(true)
+  const [settings, setSettings] =
+    useState<TrackpadSettings>(loadSettings)
 
-  const [threeFingerGesture, setThreeFingerGesture] =
-    useState('Task View')
-
-  const [fourFingerGesture, setFourFingerGesture] =
-    useState('Switch desktops')
+  // Automatically save settings whenever they change
+  useEffect(() => {
+    saveSettings(settings)
+  }, [settings])
 
   const pages: Page[] = [
     'Dashboard',
@@ -29,11 +35,7 @@ function App() {
   ]
 
   function restoreDefaults() {
-    setPointerSpeed(5)
-    setTapToClick(true)
-    setNaturalScrolling(true)
-    setThreeFingerGesture('Task View')
-    setFourFingerGesture('Switch desktops')
+    setSettings({ ...DEFAULT_SETTINGS })
   }
 
   return (
@@ -124,14 +126,17 @@ function App() {
             <p>Adjust the pointer sensitivity.</p>
 
             <label>
-              Speed: {pointerSpeed}
+              Speed: {settings.pointerSpeed}
               <input
                 type="range"
                 min="1"
                 max="10"
-                value={pointerSpeed}
+                value={settings.pointerSpeed}
                 onChange={(event) =>
-                  setPointerSpeed(Number(event.target.value))
+                  setSettings((prev) => ({
+                    ...prev,
+                    pointerSpeed: Number(event.target.value),
+                  }))
                 }
               />
             </label>
@@ -142,8 +147,13 @@ function App() {
               <span>Tap to click</span>
               <input
                 type="checkbox"
-                checked={tapToClick}
-                onChange={(event) => setTapToClick(event.target.checked)}
+                checked={settings.tapToClick}
+                onChange={(event) =>
+                  setSettings((prev) => ({
+                    ...prev,
+                    tapToClick: event.target.checked,
+                  }))
+                }
               />
             </label>
 
@@ -151,9 +161,12 @@ function App() {
               <span>Natural scrolling</span>
               <input
                 type="checkbox"
-                checked={naturalScrolling}
+                checked={settings.naturalScrolling}
                 onChange={(event) =>
-                  setNaturalScrolling(event.target.checked)
+                  setSettings((prev) => ({
+                    ...prev,
+                    naturalScrolling: event.target.checked,
+                  }))
                 }
               />
             </label>
@@ -164,8 +177,13 @@ function App() {
           <section className="setting-card">
             <h3>Three-finger gesture</h3>
             <select
-              value={threeFingerGesture}
-              onChange={(event) => setThreeFingerGesture(event.target.value)}
+              value={settings.threeFingerGesture}
+              onChange={(event) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  threeFingerGesture: event.target.value,
+                }))
+              }
             >
               <option>Task View</option>
               <option>Switch apps</option>
@@ -176,8 +194,13 @@ function App() {
 
             <h3>Four-finger gesture</h3>
             <select
-              value={fourFingerGesture}
-              onChange={(event) => setFourFingerGesture(event.target.value)}
+              value={settings.fourFingerGesture}
+              onChange={(event) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  fourFingerGesture: event.target.value,
+                }))
+              }
             >
               <option>Switch desktops</option>
               <option>Task View</option>
@@ -193,7 +216,7 @@ function App() {
             <p>Controller: ESP32-S3</p>
             <p>Connection: Not connected</p>
             <p>Bluetooth HID: Pending firmware integration</p>
-            <p>BLE GATT: Pending software integration</p>
+            <p>BLE GATT: Pending firmware integration</p>
 
             <hr />
 
@@ -204,8 +227,8 @@ function App() {
         )}
 
         <p className="notice">
-          Prototype mode. Settings are currently stored in the application
-          only. They are not yet transmitted to the ESP32-S3.
+          Prototype mode. Settings are saved locally in the application.
+          They are not yet transmitted to the ESP32-S3.
         </p>
       </main>
     </div>
