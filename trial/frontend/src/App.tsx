@@ -1,21 +1,62 @@
 
+import { useState } from 'react'
 import './App.css'
 
+type Page =
+  | 'Dashboard'
+  | 'Pointer Settings'
+  | 'Gesture Settings'
+  | 'Device Settings'
+
 function App() {
+  const [activePage, setActivePage] = useState<Page>('Dashboard')
+
+  const [pointerSpeed, setPointerSpeed] = useState(5)
+  const [tapToClick, setTapToClick] = useState(true)
+  const [naturalScrolling, setNaturalScrolling] = useState(true)
+
+  const [threeFingerGesture, setThreeFingerGesture] =
+    useState('Task View')
+
+  const [fourFingerGesture, setFourFingerGesture] =
+    useState('Switch desktops')
+
+  const pages: Page[] = [
+    'Dashboard',
+    'Pointer Settings',
+    'Gesture Settings',
+    'Device Settings',
+  ]
+
+  function restoreDefaults() {
+    setPointerSpeed(5)
+    setTapToClick(true)
+    setNaturalScrolling(true)
+    setThreeFingerGesture('Task View')
+    setFourFingerGesture('Switch desktops')
+  }
+
   return (
     <div className="app">
       <aside className="sidebar">
         <h2>Touchpad Manager</h2>
 
         <nav>
-          <button className="nav-item active">Dashboard</button>
-          <button className="nav-item">Pointer Settings</button>
-          <button className="nav-item">Gesture Settings</button>
-          <button className="nav-item">Device Settings</button>
+          {pages.map((page) => (
+            <button
+              key={page}
+              className={`nav-item ${
+                activePage === page ? 'active' : ''
+              }`}
+              onClick={() => setActivePage(page)}
+            >
+              {page}
+            </button>
+          ))}
         </nav>
 
         <div className="sidebar-footer">
-          Windows Touchpad Manager
+          Wireless Trackpad
           <br />
           Version 0.1.0
         </div>
@@ -24,49 +65,147 @@ function App() {
       <main className="main-content">
         <header className="header">
           <div>
-            <h1>Dashboard</h1>
-            <p>Manage your touchpad settings and preferences.</p>
+            <h1>{activePage}</h1>
+            <p>Manage your wireless trackpad.</p>
           </div>
+
           <span className="status">Not Connected</span>
         </header>
 
-        <section className="device-card">
-          <div>
-            <p className="eyebrow">CURRENT DEVICE</p>
-            <h2>Built-in Touchpad</h2>
-            <p>Windows touchpad</p>
-          </div>
-          <div className="device-icon">⌖</div>
-        </section>
+        {activePage === 'Dashboard' && (
+          <>
+            <section className="device-card">
+              <div>
+                <p className="eyebrow">CURRENT DEVICE</p>
+                <h2>Wireless Trackpad</h2>
+                <p>ESP32-S3 · BLE connection pending</p>
+              </div>
 
-        <section className="settings-grid">
-          <div className="setting-card">
-            <h3>Pointer Settings</h3>
-            <p>Adjust pointer speed, tapping, and scrolling.</p>
-            <button>View Settings →</button>
-          </div>
+              <div className="device-icon">⌖</div>
+            </section>
 
-          <div className="setting-card">
-            <h3>Gesture Settings</h3>
-            <p>Customize three-finger and four-finger gestures.</p>
-            <button>View Gestures →</button>
-          </div>
+            <section className="settings-grid">
+              <div className="setting-card">
+                <h3>Pointer Settings</h3>
+                <p>Adjust pointer speed, tapping, and scrolling.</p>
+                <button onClick={() => setActivePage('Pointer Settings')}>
+                  View Settings →
+                </button>
+              </div>
 
-          <div className="setting-card">
-            <h3>Battery</h3>
-            <p>Battery information will be available for the wireless device.</p>
-            <span className="muted">Not available</span>
-          </div>
+              <div className="setting-card">
+                <h3>Gesture Settings</h3>
+                <p>Configure three-finger and four-finger gestures.</p>
+                <button onClick={() => setActivePage('Gesture Settings')}>
+                  View Gestures →
+                </button>
+              </div>
 
-          <div className="setting-card">
-            <h3>Device Settings</h3>
-            <p>Manage device preferences and restore defaults.</p>
-            <button>View Settings →</button>
-          </div>
-        </section>
+              <div className="setting-card">
+                <h3>Battery</h3>
+                <p>Battery information from the ESP32-S3.</p>
+                <span className="muted">Waiting for device</span>
+              </div>
+
+              <div className="setting-card">
+                <h3>Device Settings</h3>
+                <p>View device information and preferences.</p>
+                <button onClick={() => setActivePage('Device Settings')}>
+                  View Settings →
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+
+        {activePage === 'Pointer Settings' && (
+          <section className="setting-card">
+            <h3>Pointer Speed</h3>
+            <p>Adjust the pointer sensitivity.</p>
+
+            <label>
+              Speed: {pointerSpeed}
+              <input
+                type="range"
+                min="1"
+                max="10"
+                value={pointerSpeed}
+                onChange={(event) =>
+                  setPointerSpeed(Number(event.target.value))
+                }
+              />
+            </label>
+
+            <hr />
+
+            <label className="toggle-row">
+              <span>Tap to click</span>
+              <input
+                type="checkbox"
+                checked={tapToClick}
+                onChange={(event) => setTapToClick(event.target.checked)}
+              />
+            </label>
+
+            <label className="toggle-row">
+              <span>Natural scrolling</span>
+              <input
+                type="checkbox"
+                checked={naturalScrolling}
+                onChange={(event) =>
+                  setNaturalScrolling(event.target.checked)
+                }
+              />
+            </label>
+          </section>
+        )}
+
+        {activePage === 'Gesture Settings' && (
+          <section className="setting-card">
+            <h3>Three-finger gesture</h3>
+            <select
+              value={threeFingerGesture}
+              onChange={(event) => setThreeFingerGesture(event.target.value)}
+            >
+              <option>Task View</option>
+              <option>Switch apps</option>
+              <option>Nothing</option>
+            </select>
+
+            <hr />
+
+            <h3>Four-finger gesture</h3>
+            <select
+              value={fourFingerGesture}
+              onChange={(event) => setFourFingerGesture(event.target.value)}
+            >
+              <option>Switch desktops</option>
+              <option>Task View</option>
+              <option>Nothing</option>
+            </select>
+          </section>
+        )}
+
+        {activePage === 'Device Settings' && (
+          <section className="setting-card">
+            <h3>Device Information</h3>
+            <p>Device: Wireless Trackpad</p>
+            <p>Controller: ESP32-S3</p>
+            <p>Connection: Not connected</p>
+            <p>Bluetooth HID: Pending firmware integration</p>
+            <p>BLE GATT: Pending software integration</p>
+
+            <hr />
+
+            <button onClick={restoreDefaults}>
+              Restore Default Settings
+            </button>
+          </section>
+        )}
 
         <p className="notice">
-          Interface prototype. Windows settings integration is not yet active.
+          Prototype mode. Settings are currently stored in the application
+          only. They are not yet transmitted to the ESP32-S3.
         </p>
       </main>
     </div>

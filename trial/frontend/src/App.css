@@ -10,43 +10,62 @@ body {
   color: #20242c;
 }
 
+button,
+select,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
 .app {
   display: flex;
   min-height: 100vh;
+  width: 100%;
 }
 
 .sidebar {
-  width: 245px;
+  width: 255px;
+  min-width: 255px;
   background: #171b24;
   color: white;
-  padding: 28px 18px;
+  padding: 30px 20px;
   display: flex;
   flex-direction: column;
 }
 
 .sidebar h2 {
-  font-size: 19px;
-  margin: 0 0 35px;
+  font-size: 20px;
+  margin: 0 0 38px;
+  color: white;
 }
 
 .sidebar nav {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .nav-item {
-  padding: 13px;
+  padding: 14px 15px;
   border: none;
-  border-radius: 8px;
+  border-radius: 9px;
   text-align: left;
   background: transparent;
-  color: #c4c9d3;
-  cursor: pointer;
+  color: #b9c0ce;
+  font-size: 14px;
+  transition: background 0.2s, color 0.2s;
+}
+
+.nav-item:hover {
+  background: #252d3b;
+  color: white;
 }
 
 .nav-item.active {
-  background: #303949;
+  background: #344766;
   color: white;
 }
 
@@ -59,6 +78,7 @@ body {
 
 .main-content {
   flex: 1;
+  min-width: 0;
   padding: 42px;
 }
 
@@ -66,32 +86,34 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 30px;
+  margin-bottom: 32px;
   gap: 20px;
 }
 
 .header h1 {
-  margin: 0 0 8px;
+  margin: 0 0 9px;
   font-size: 30px;
+  color: #20242c;
 }
 
-.header p,
-.device-card p,
-.setting-card p {
+.header p {
   color: #777f8d;
+  font-size: 14px;
+  margin: 0;
 }
 
 .status {
   background: #fff0e9;
   color: #bd673d;
-  padding: 9px 14px;
+  padding: 10px 15px;
   border-radius: 20px;
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .device-card {
   background: white;
-  padding: 28px;
+  padding: 30px;
   border-radius: 14px;
   display: flex;
   justify-content: space-between;
@@ -100,19 +122,26 @@ body {
   border: 1px solid #e8eaf0;
 }
 
-.eyebrow {
-  font-size: 11px;
-  letter-spacing: 1px;
-  font-weight: bold;
+.device-card p {
+  color: #777f8d;
+  font-size: 14px;
+  margin: 7px 0 0;
 }
 
 .device-card h2 {
-  margin-bottom: 5px;
+  margin: 8px 0 5px;
+  font-size: 22px;
+}
+
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 1.2px;
+  font-weight: bold;
+  color: #777f8d;
 }
 
 .device-icon {
-  font-size: 45px;
-  color: #657caa;
+  font-size: 44px;
 }
 
 .settings-grid {
@@ -123,27 +152,72 @@ body {
 
 .setting-card {
   background: white;
-  padding: 24px;
+  padding: 25px;
   border-radius: 14px;
   border: 1px solid #e8eaf0;
 }
 
 .setting-card h3 {
-  margin-top: 0;
+  margin: 0 0 12px;
+  font-size: 17px;
+  color: #20242c;
 }
 
 .setting-card p {
+  color: #777f8d;
   line-height: 1.6;
   font-size: 14px;
+  margin: 0 0 17px;
 }
 
 .setting-card button {
   border: none;
   background: #263b63;
   color: white;
-  padding: 10px 15px;
+  padding: 11px 16px;
   border-radius: 7px;
-  cursor: pointer;
+  font-size: 13px;
+  transition: background 0.2s;
+}
+
+.setting-card button:hover {
+  background: #385582;
+}
+
+.setting-card label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: #444b57;
+  margin-top: 12px;
+}
+
+.setting-card input[type="range"] {
+  display: block;
+  width: 100%;
+  margin-top: 15px;
+  accent-color: #344766;
+}
+
+.setting-card input[type="checkbox"] {
+  accent-color: #344766;
+  width: 16px;
+  height: 16px;
+}
+
+.setting-card select {
+  width: 100%;
+  padding: 11px;
+  border: 1px solid #dfe2e8;
+  border-radius: 7px;
+  background: white;
+  color: #20242c;
+  outline: none;
+}
+
+.setting-card select:focus {
+  border-color: #344766;
 }
 
 .muted {
@@ -152,9 +226,10 @@ body {
 }
 
 .notice {
-  margin-top: 25px;
+  margin-top: 28px;
   color: #777f8d;
   font-size: 12px;
+  line-height: 1.6;
 }
 
 @media (max-width: 750px) {
@@ -164,6 +239,21 @@ body {
 
   .sidebar {
     width: 100%;
+    min-width: 0;
+    padding: 22px;
+  }
+
+  .sidebar h2 {
+    margin-bottom: 20px;
+  }
+
+  .sidebar nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sidebar-footer {
+    margin-top: 22px;
   }
 
   .main-content {
@@ -172,5 +262,10 @@ body {
 
   .settings-grid {
     grid-template-columns: 1fr;
+  }
+
+  .header {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
