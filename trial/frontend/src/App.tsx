@@ -19,11 +19,7 @@ import type {
   TrackpadDevice,
 } from './types/device'
 
-type Page =
-  | 'Dashboard'
-  | 'Pointer Settings'
-  | 'Gesture Settings'
-  | 'Device Settings'
+type Page = 'Dashboard' | 'General Settings'
 
 function App() {
   const [activePage, setActivePage] = useState<Page>('Dashboard')
@@ -35,19 +31,15 @@ function App() {
   const [isConnecting, setIsConnecting] = useState(false)
   const [connectionError, setConnectionError] = useState('')
 
-  // Automatically save settings whenever they change
+  const [cursorPosition, setCursorPosition] = useState({
+    x: 342,
+    y: 218,
+  })
+
   useEffect(() => {
     saveSettings(settings)
   }, [settings])
 
-  const pages: Page[] = [
-    'Dashboard',
-    'Pointer Settings',
-    'Gesture Settings',
-    'Device Settings',
-  ]
-
-  // Connect to the ESP32 trackpad
   async function handleConnect() {
     setIsConnecting(true)
     setConnectionError('')
@@ -66,51 +58,95 @@ function App() {
         { once: true }
       )
     } catch (error) {
-      setConnectionError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to connect to the trackpad.'
-      )
+      // Canceling the Bluetooth picker is not treated as an error.
+      if (
+        error instanceof DOMException &&
+        error.name === 'NotFoundError'
+      ) {
+        setConnectionError('')
+      } else {
+        setConnectionError(
+          error instanceof Error
+            ? error.message
+            : 'Unable to connect to the trackpad.'
+        )
+      }
     } finally {
       setIsConnecting(false)
     }
   }
 
-  // Disconnect from the ESP32 trackpad
   function handleDisconnect() {
     disconnectDevice()
     setDevice(null)
     setConnectionError('')
   }
 
-  // Restore default settings
   function restoreDefaults() {
     setSettings({ ...DEFAULT_SETTINGS })
+  }
+
+  function handleSurfaceMove(
+    event: React.PointerEvent<HTMLDivElement>
+  ) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+
+    const x = Math.round(
+      ((event.clientX - bounds.left) / bounds.width) * 500
+    )
+
+    const y = Math.round(
+      ((event.clientY - bounds.top) / bounds.height) * 350
+    )
+
+    setCursorPosition({
+      x: Math.max(0, Math.min(500, x)),
+      y: Math.max(0, Math.min(350, y)),
+    })
   }
 
   return (
     <div className="app">
       <aside className="sidebar">
-        <h2>Touchpad Manager</h2>
+        <div className="brand">
+          <div className="brand-icon">▱</div>
 
-        <nav>
-          {pages.map((page) => (
-            <button
-              key={page}
-              className={`nav-item ${
-                activePage === page ? 'active' : ''
-              }`}
-              onClick={() => setActivePage(page)}
-            >
-              {page}
-            </button>
-          ))}
+          <div>
+            <h2>Touchpad Manager</h2>
+            <span>ESP32 HID Suite</span>
+          </div>
+        </div>
+
+        <nav className="sidebar-nav">
+          <button
+            className={`nav-item ${
+              activePage === 'Dashboard' ? 'active' : ''
+            }`}
+            onClick={() => setActivePage('Dashboard')}
+          >
+            <span className="nav-icon">▦</span>
+            Dashboard
+          </button>
+
+          <button
+            className={`nav-item ${
+              activePage === 'General Settings' ? 'active' : ''
+            }`}
+            onClick={() => setActivePage('General Settings')}
+          >
+            <span className="nav-icon">☷</span>
+            General Settings
+          </button>
         </nav>
 
-        <div className="sidebar-footer">
-          Wireless Trackpad
-          <br />
-          Version 0.1.0
+        <div className="sidebar-device">
+          <strong>Wireless Trackpad</strong>
+          <span>v0.1.0</span>
+
+          <div className="sidebar-status">
+            <span className={`status-dot ${device ? 'connected' : ''}`} />
+            {device ? 'Connected' : 'Not Connected · Demo Mode'}
+          </div>
         </div>
       </aside>
 
@@ -118,233 +154,349 @@ function App() {
         <header className="header">
           <div>
             <h1>{activePage}</h1>
-            <p>Manage your wireless trackpad.</p>
+            <p>
+              {activePage === 'Dashboard'
+                ? 'Hardware telemetry, live surface preview, and active configuration.'
+                : 'Configure pointer behavior, multi-touch gestures, and device preferences.'}
+            </p>
           </div>
 
-          <span className="status">
-            {device ? 'Connected' : 'Not Connected'}
-          </span>
+          <div className="header-actions">
+            <div className="connection-status">
+              <span className={`status-dot ${device ? 'connected' : ''}`} />
+              {device ? 'ESP32 Connected' : 'ESP32 Not Connected'}
+            </div>
+
+            {device ? (
+              <button
+                className="primary-button disconnect-button"
+                onClick={handleDisconnect}
+              >
+                Disconnect
+              </button>
+            ) : (
+              <button
+                className="primary-button"
+                onClick={handleConnect}
+                disabled={isConnecting}
+              >
+                <span>ᛒ</span>
+                {isConnecting ? 'Connecting...' : 'Connect Device'}
+              </button>
+            )}
+          </div>
         </header>
 
-        {activePage === 'Dashboard' && (
-          <>
-            <section className="device-card">
-              <div>
-                <p className="eyebrow">CURRENT DEVICE</p>
+        {connectionError && (
+          <div className="connection-error" role="alert">
+            <span>{connectionError}</span>
+            <button onClick={() => setConnectionError('')}>
+              Dismiss
+            </button>
+          </div>
+        )}
 
-                <h2>
-                  {device?.name ?? 'Wireless Trackpad'}
-                </h2>
+        {activePage === 'Dashboard' && (
+          <div className="dashboard-content">
+            <section className="surface-card panel">
+              <div className="panel-heading">
+                <div className="panel-title">
+                  <h2>ESP32 Precision Trackpad</h2>
+                  <span className="hardware-badge">
+                    ACTIVE HARDWARE
+                  </span>
+                </div>
+
+                <span className="protocol-label">HID / BLE</span>
+              </div>
+
+              <div
+                className="trackpad-surface"
+                onPointerMove={handleSurfaceMove}
+                onPointerDown={handleSurfaceMove}
+              >
+                <div className="surface-crosshair">
+                  <div className="surface-pointer">⌖</div>
+
+                  <div className="surface-coordinates">
+                    <strong>
+                      X: {cursorPosition.x} &nbsp; Y: {cursorPosition.y}
+                    </strong>
+                    <span>Move cursor to test surface preview</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="surface-footer">
+                <div>
+                  <span>Protocol</span>
+                  <strong>Bluetooth LE / USB</strong>
+                </div>
+
+                <div>
+                  <span>Sync State</span>
+                  <strong>Local Storage</strong>
+                </div>
+
+                <div>
+                  <span>Firmware</span>
+                  <strong>v0.1.0-demo</strong>
+                </div>
+              </div>
+            </section>
+
+            <div className="dashboard-right">
+              <section className="panel battery-card">
+                <div className="panel-heading">
+                  <h2>▱ &nbsp; Battery & Power</h2>
+                </div>
+
+                <div className="battery-value">
+                  <span>—</span> %
+                </div>
+
+                <div className="battery-bar">
+                  <div />
+                </div>
 
                 <p>
                   {device
-                    ? 'ESP32-S3 · Connected through BLE'
-                    : 'ESP32-S3 · Waiting for connection'}
+                    ? 'Connected · Waiting for battery GATT data'
+                    : 'Device not connected · Connect ESP32 to view battery level'}
                 </p>
+              </section>
 
-                {device ? (
-                  <button onClick={handleDisconnect}>
-                    Disconnect
-                  </button>
-                ) : (
+              <section className="panel configuration-card">
+                <div className="configuration-heading">
+                  <h2>⚙ &nbsp; Active Configuration</h2>
+
                   <button
-                    onClick={handleConnect}
-                    disabled={isConnecting}
+                    className="text-button"
+                    onClick={() => setActivePage('General Settings')}
                   >
-                    {isConnecting
-                      ? 'Connecting...'
-                      : 'Connect Device'}
+                    Edit in Settings →
                   </button>
-                )}
+                </div>
 
-                {connectionError && (
-                  <p role="alert" className="error-message">
-                    {connectionError}
-                  </p>
-                )}
+                <div className="configuration-list">
+                  <div className="configuration-row">
+                    <span>Pointer Speed</span>
+                    <span className="value-tag">
+                      Level {settings.pointerSpeed}
+                    </span>
+                  </div>
+
+                  <div className="configuration-row">
+                    <span>Tap to Click</span>
+                    <span className="value-tag">
+                      {settings.tapToClick ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </div>
+
+                  <div className="configuration-row">
+                    <span>Natural Scrolling</span>
+                    <span className="value-tag">
+                      {settings.naturalScrolling ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </div>
+
+                  <div className="configuration-row">
+                    <span>3-Finger Gesture</span>
+                    <span className="value-tag">
+                      {settings.threeFingerGesture}
+                    </span>
+                  </div>
+
+                  <div className="configuration-row">
+                    <span>4-Finger Gesture</span>
+                    <span className="value-tag">
+                      {settings.fourFingerGesture}
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {activePage === 'General Settings' && (
+          <div className="general-settings-content">
+            <section className="panel settings-panel">
+              <div className="panel-heading">
+                <h2>◉ &nbsp; Pointer & Scrolling</h2>
               </div>
 
-              <div className="device-icon">⌖</div>
+              <p className="panel-description">
+                Adjust pointer speed, tapping, and scrolling preferences.
+              </p>
+
+              <div className="control-group">
+                <div className="control-heading">
+                  <div>
+                    <strong>Pointer Speed</strong>
+                    <span>Speed: {settings.pointerSpeed}</span>
+                  </div>
+
+                  <span>Level {settings.pointerSpeed}</span>
+                </div>
+
+                <input
+                  className="range-input"
+                  type="range"
+                  min="1"
+                  max="10"
+                  value={settings.pointerSpeed}
+                  onChange={(event) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      pointerSpeed: Number(event.target.value),
+                    }))
+                  }
+                />
+
+                <div className="range-labels">
+                  {Array.from({ length: 10 }, (_, index) => (
+                    <span key={index}>{index + 1}</span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="toggle-control">
+                <div>
+                  <strong>Tap to Click</strong>
+                  <span>Tap the touchpad surface to register a click.</span>
+                </div>
+
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={settings.tapToClick}
+                    onChange={(event) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        tapToClick: event.target.checked,
+                      }))
+                    }
+                  />
+                  <span className="switch-slider" />
+                </label>
+              </div>
+
+              <div className="toggle-control">
+                <div>
+                  <strong>Natural Scrolling</strong>
+                  <span>Reverse scrolling direction to match touch content.</span>
+                </div>
+
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={settings.naturalScrolling}
+                    onChange={(event) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        naturalScrolling: event.target.checked,
+                      }))
+                    }
+                  />
+                  <span className="switch-slider" />
+                </label>
+              </div>
             </section>
 
-            <section className="settings-grid">
-              <div className="setting-card">
-                <h3>Pointer Settings</h3>
-                <p>
-                  Adjust pointer speed, tapping, and scrolling.
-                </p>
-                <button
-                  onClick={() =>
-                    setActivePage('Pointer Settings')
-                  }
-                >
-                  View Settings →
-                </button>
+            <section className="panel settings-panel">
+              <div className="panel-heading">
+                <h2>♧ &nbsp; Multi-Touch Gestures</h2>
               </div>
 
-              <div className="setting-card">
-                <h3>Gesture Settings</h3>
-                <p>
-                  Configure three-finger and four-finger gestures.
-                </p>
-                <button
-                  onClick={() =>
-                    setActivePage('Gesture Settings')
+              <p className="panel-description">
+                Configure three and four-finger system actions.
+              </p>
+
+              <div className="gesture-control">
+                <label htmlFor="three-finger">
+                  Three-Finger Gesture
+                </label>
+
+                <select
+                  id="three-finger"
+                  value={settings.threeFingerGesture}
+                  onChange={(event) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      threeFingerGesture: event.target.value,
+                    }))
                   }
                 >
-                  View Gestures →
-                </button>
+                  <option>Task View</option>
+                  <option>Switch apps</option>
+                  <option>Nothing</option>
+                </select>
               </div>
 
-              <div className="setting-card">
-                <h3>Battery</h3>
-                <p>Battery information from the ESP32-S3.</p>
-                <span className="muted">
-                  Waiting for GATT integration
-                </span>
-              </div>
+              <div className="gesture-control">
+                <label htmlFor="four-finger">
+                  Four-Finger Gesture
+                </label>
 
-              <div className="setting-card">
-                <h3>Device Settings</h3>
-                <p>
-                  View device information and preferences.
-                </p>
-                <button
-                  onClick={() =>
-                    setActivePage('Device Settings')
+                <select
+                  id="four-finger"
+                  value={settings.fourFingerGesture}
+                  onChange={(event) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      fourFingerGesture: event.target.value,
+                    }))
                   }
                 >
-                  View Settings →
+                  <option>Switch desktops</option>
+                  <option>Task View</option>
+                  <option>Nothing</option>
+                </select>
+              </div>
+            </section>
+
+            <section className="panel device-settings-panel">
+              <div>
+                <h2>▣ &nbsp; Device & System</h2>
+                <p className="panel-description">
+                  Hardware status and application defaults.
+                </p>
+              </div>
+
+              <div className="device-information">
+                <div>
+                  <span>Device</span>
+                  <strong>
+                    {device?.name ?? 'Wireless Trackpad (Demo)'}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Connection</span>
+                  <strong>{device ? 'Connected' : 'Not connected'}</strong>
+                </div>
+
+                <div>
+                  <span>Battery</span>
+                  <strong>Unavailable</strong>
+                </div>
+
+                <button
+                  className="secondary-button"
+                  onClick={restoreDefaults}
+                >
+                  Restore Defaults
                 </button>
               </div>
             </section>
-          </>
+          </div>
         )}
 
-        {activePage === 'Pointer Settings' && (
-          <section className="setting-card">
-            <h3>Pointer Speed</h3>
-            <p>Adjust the pointer sensitivity.</p>
-
-            <label>
-              Speed: {settings.pointerSpeed}
-              <input
-                type="range"
-                min="1"
-                max="10"
-                value={settings.pointerSpeed}
-                onChange={(event) =>
-                  setSettings((prev) => ({
-                    ...prev,
-                    pointerSpeed: Number(event.target.value),
-                  }))
-                }
-              />
-            </label>
-
-            <hr />
-
-            <label className="toggle-row">
-              <span>Tap to click</span>
-              <input
-                type="checkbox"
-                checked={settings.tapToClick}
-                onChange={(event) =>
-                  setSettings((prev) => ({
-                    ...prev,
-                    tapToClick: event.target.checked,
-                  }))
-                }
-              />
-            </label>
-
-            <label className="toggle-row">
-              <span>Natural scrolling</span>
-              <input
-                type="checkbox"
-                checked={settings.naturalScrolling}
-                onChange={(event) =>
-                  setSettings((prev) => ({
-                    ...prev,
-                    naturalScrolling: event.target.checked,
-                  }))
-                }
-              />
-            </label>
-          </section>
-        )}
-
-        {activePage === 'Gesture Settings' && (
-          <section className="setting-card">
-            <h3>Three-finger gesture</h3>
-
-            <select
-              value={settings.threeFingerGesture}
-              onChange={(event) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  threeFingerGesture: event.target.value,
-                }))
-              }
-            >
-              <option>Task View</option>
-              <option>Switch apps</option>
-              <option>Nothing</option>
-            </select>
-
-            <hr />
-
-            <h3>Four-finger gesture</h3>
-
-            <select
-              value={settings.fourFingerGesture}
-              onChange={(event) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  fourFingerGesture: event.target.value,
-                }))
-              }
-            >
-              <option>Switch desktops</option>
-              <option>Task View</option>
-              <option>Nothing</option>
-            </select>
-          </section>
-        )}
-
-        {activePage === 'Device Settings' && (
-          <section className="setting-card">
-            <h3>Device Information</h3>
-
-            <p>
-              Device: {device?.name ?? 'Wireless Trackpad'}
-            </p>
-
-            <p>
-              Device ID: {device?.id ?? 'Not available'}
-            </p>
-
-            <p>Controller: ESP32-S3</p>
-
-            <p>
-              Connection: {device ? 'Connected' : 'Not connected'}
-            </p>
-
-            <p>Bluetooth HID: Pending firmware integration</p>
-            <p>BLE GATT settings: Pending firmware integration</p>
-
-            <hr />
-
-            <button onClick={restoreDefaults}>
-              Restore Default Settings
-            </button>
-          </section>
-        )}
-
-        <p className="notice">
-          Settings are saved locally in the application.
-          They are not yet transmitted to the ESP32-S3.
-        </p>
+        <footer className="app-footer">
+          Demo interface — settings are stored locally until synced with
+          Windows or ESP32 hardware. Build 0.1.0
+        </footer>
       </main>
     </div>
   )
