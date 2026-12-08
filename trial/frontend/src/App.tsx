@@ -8,7 +8,16 @@ import {
   saveSettings,
 } from './services/settings'
 
-import type { TrackpadSettings } from './types/device'
+import {
+  connectDevice,
+  disconnectDevice,
+  getConnectedDevice,
+} from './services/deviceManager'
+
+import type {
+  TrackpadSettings,
+  TrackpadDevice,
+} from './types/device'
 
 type Page =
   | 'Dashboard'
@@ -22,6 +31,10 @@ function App() {
   const [settings, setSettings] =
     useState<TrackpadSettings>(loadSettings)
 
+  const [device, setDevice] = useState<TrackpadDevice | null>(null)
+  const [isConnecting, setIsConnecting] = useState(false)
+  const [connectionError, setConnectionError] = useState('')
+
   // Automatically save settings whenever they change
   useEffect(() => {
     saveSettings(settings)
@@ -34,6 +47,43 @@ function App() {
     'Device Settings',
   ]
 
+  // Connect to the ESP32 trackpad
+  async function handleConnect() {
+    setIsConnecting(true)
+    setConnectionError('')
+
+    try {
+      const connected = await connectDevice()
+      setDevice(connected)
+
+      const bluetoothDevice = getConnectedDevice()
+
+      bluetoothDevice?.addEventListener(
+        'gattserverdisconnected',
+        () => {
+          setDevice(null)
+        },
+        { once: true }
+      )
+    } catch (error) {
+      setConnectionError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to connect to the trackpad.'
+      )
+    } finally {
+      setIsConnecting(false)
+    }
+  }
+
+  // Disconnect from the ESP32 trackpad
+  function handleDisconnect() {
+    disconnectDevice()
+    setDevice(null)
+    setConnectionError('')
+  }
+
+  // Restore default settings
   function restoreDefaults() {
     setSettings({ ...DEFAULT_SETTINGS })
   }
@@ -71,7 +121,9 @@ function App() {
             <p>Manage your wireless trackpad.</p>
           </div>
 
-          <span className="status">Not Connected</span>
+          <span className="status">
+            {device ? 'Connected' : 'Not Connected'}
+          </span>
         </header>
 
         {activePage === 'Dashboard' && (
@@ -79,8 +131,37 @@ function App() {
             <section className="device-card">
               <div>
                 <p className="eyebrow">CURRENT DEVICE</p>
-                <h2>Wireless Trackpad</h2>
-                <p>ESP32-S3 · BLE connection pending</p>
+
+                <h2>
+                  {device?.name ?? 'Wireless Trackpad'}
+                </h2>
+
+                <p>
+                  {device
+                    ? 'ESP32-S3 · Connected through BLE'
+                    : 'ESP32-S3 · Waiting for connection'}
+                </p>
+
+                {device ? (
+                  <button onClick={handleDisconnect}>
+                    Disconnect
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleConnect}
+                    disabled={isConnecting}
+                  >
+                    {isConnecting
+                      ? 'Connecting...'
+                      : 'Connect Device'}
+                  </button>
+                )}
+
+                {connectionError && (
+                  <p role="alert" className="error-message">
+                    {connectionError}
+                  </p>
+                )}
               </div>
 
               <div className="device-icon">⌖</div>
@@ -89,16 +170,28 @@ function App() {
             <section className="settings-grid">
               <div className="setting-card">
                 <h3>Pointer Settings</h3>
-                <p>Adjust pointer speed, tapping, and scrolling.</p>
-                <button onClick={() => setActivePage('Pointer Settings')}>
+                <p>
+                  Adjust pointer speed, tapping, and scrolling.
+                </p>
+                <button
+                  onClick={() =>
+                    setActivePage('Pointer Settings')
+                  }
+                >
                   View Settings →
                 </button>
               </div>
 
               <div className="setting-card">
                 <h3>Gesture Settings</h3>
-                <p>Configure three-finger and four-finger gestures.</p>
-                <button onClick={() => setActivePage('Gesture Settings')}>
+                <p>
+                  Configure three-finger and four-finger gestures.
+                </p>
+                <button
+                  onClick={() =>
+                    setActivePage('Gesture Settings')
+                  }
+                >
                   View Gestures →
                 </button>
               </div>
@@ -106,13 +199,21 @@ function App() {
               <div className="setting-card">
                 <h3>Battery</h3>
                 <p>Battery information from the ESP32-S3.</p>
-                <span className="muted">Waiting for device</span>
+                <span className="muted">
+                  Waiting for GATT integration
+                </span>
               </div>
 
               <div className="setting-card">
                 <h3>Device Settings</h3>
-                <p>View device information and preferences.</p>
-                <button onClick={() => setActivePage('Device Settings')}>
+                <p>
+                  View device information and preferences.
+                </p>
+                <button
+                  onClick={() =>
+                    setActivePage('Device Settings')
+                  }
+                >
                   View Settings →
                 </button>
               </div>
@@ -176,6 +277,7 @@ function App() {
         {activePage === 'Gesture Settings' && (
           <section className="setting-card">
             <h3>Three-finger gesture</h3>
+
             <select
               value={settings.threeFingerGesture}
               onChange={(event) =>
@@ -193,6 +295,7 @@ function App() {
             <hr />
 
             <h3>Four-finger gesture</h3>
+
             <select
               value={settings.fourFingerGesture}
               onChange={(event) =>
@@ -212,11 +315,23 @@ function App() {
         {activePage === 'Device Settings' && (
           <section className="setting-card">
             <h3>Device Information</h3>
-            <p>Device: Wireless Trackpad</p>
+
+            <p>
+              Device: {device?.name ?? 'Wireless Trackpad'}
+            </p>
+
+            <p>
+              Device ID: {device?.id ?? 'Not available'}
+            </p>
+
             <p>Controller: ESP32-S3</p>
-            <p>Connection: Not connected</p>
+
+            <p>
+              Connection: {device ? 'Connected' : 'Not connected'}
+            </p>
+
             <p>Bluetooth HID: Pending firmware integration</p>
-            <p>BLE GATT: Pending firmware integration</p>
+            <p>BLE GATT settings: Pending firmware integration</p>
 
             <hr />
 
@@ -227,7 +342,7 @@ function App() {
         )}
 
         <p className="notice">
-          Prototype mode. Settings are saved locally in the application.
+          Settings are saved locally in the application.
           They are not yet transmitted to the ESP32-S3.
         </p>
       </main>
