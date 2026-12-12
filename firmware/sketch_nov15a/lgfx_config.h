@@ -87,7 +87,7 @@ struct LGFX : public lgfx::LGFX_Device {
       cfg.pin_mosi    = PIN_MOSI;
       cfg.pin_miso    = PIN_MISO;
       cfg.pin_dc      = PIN_DC;
-      cfg.spi_host    = VSPI_HOST;
+      cfg.spi_host = SPI3_HOST;
       cfg.freq_write  = 40000000;   // Lower to 27000000 if pixels glitch via GPIO matrix
       cfg.freq_read   = 10000000;
       cfg.dma_channel = 1;
