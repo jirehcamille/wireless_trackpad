@@ -5,7 +5,7 @@ import serial.tools.list_ports
 from pynput.mouse import Button, Controller
 
 # Set to your port (e.g., "COM3" or "/dev/ttyUSB0"), or None to auto-detect
-SERIAL_PORT = None
+SERIAL_PORT = "COM6"
 BAUD_RATE = 115200
 
 
