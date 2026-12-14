@@ -2,7 +2,9 @@
 #include <LovyanGFX.hpp>
 #include "lgfx_config.h"
 #include <HijelHID_BLEMouse.h>
+#include <NimBLEDevice.h>
 #include <math.h>
+#include <stdlib.h>
 
 LGFX tft;
 
@@ -15,7 +17,7 @@ static constexpr int PIN_BTN_RIGHT = 13;
 static constexpr int DEBOUNCE_MS = 20;
 
 // ------------------------------ Tuning -----------------------------------
-static float SENSITIVITY = 1.4f;
+static volatile float SENSITIVITY = 1.4f;
 static constexpr float ACCEL = 0.04f;
 static constexpr float ACCEL_MAX_SPD = 25.0f;
 static constexpr float SCROLL_SENS = 0.25f;
@@ -61,7 +63,8 @@ static bool dragging = false;
 
 static const char* modeText = "Ready";
 
-// Physical button debounce state
+// ------------------------- Physical Buttons ------------------------------
+
 struct ButtonState {
   int pin;
   MouseButton button;
@@ -77,6 +80,94 @@ static ButtonState btnLeft = {
 static ButtonState btnRight = {
   PIN_BTN_RIGHT, MouseButton::Right, false, false, 0
 };
+
+// ---------------- CUSTOM GATT SENSITIVITY -------------------------------
+
+class SensitivityCallback : public NimBLECharacteristicCallbacks {
+public:
+
+  void onRead(
+      NimBLECharacteristic* characteristic,
+      NimBLEConnInfo& connInfo
+  ) override {
+
+    char value[16];
+
+    snprintf(
+        value,
+        sizeof(value),
+        "%.9g",
+        (double)SENSITIVITY
+    );
+
+    characteristic->setValue(value);
+
+    Serial.printf(
+        "Sensitivity read: %s\n",
+        value
+    );
+  }
+  
+  void onWrite(
+      NimBLECharacteristic* characteristic,
+      NimBLEConnInfo& connInfo
+  ) override {
+
+    std::string value = characteristic->getValue();
+
+    float newSensitivity = 0.0f;
+    bool valid = !value.empty() && value.length() <= 16;
+
+    if (valid) {
+      const char* input = value.c_str();
+      const char first = input[0];
+      const bool startsWithWhitespace =
+          first == ' ' || first == '\t' || first == '\n' ||
+          first == '\r' || first == '\f' || first == '\v';
+      char* endPtr = nullptr;
+
+      if (!startsWithWhitespace) {
+        newSensitivity = strtof(input, &endPtr);
+        valid = endPtr != input &&
+                endPtr == input + value.length() &&
+                isfinite(newSensitivity) &&
+                newSensitivity >= 0.5f &&
+                newSensitivity <= 3.0f;
+      } else {
+        valid = false;
+      }
+    }
+
+    if (!valid) {
+      Serial.println("Invalid sensitivity value");
+
+      char currentValue[16];
+      snprintf(currentValue, sizeof(currentValue), "%.9g",
+               (double)SENSITIVITY);
+      characteristic->setValue(
+          std::string(currentValue)
+      );
+
+      Serial.printf(
+          "Sensitivity restored to: %s\n",
+          currentValue
+      );
+
+      return;
+    }
+
+    SENSITIVITY = newSensitivity;
+
+    Serial.printf(
+        "Sensitivity updated: %.2f\n",
+        (float)SENSITIVITY
+    );
+
+    characteristic->setValue(value);
+  }
+};
+
+static SensitivityCallback sensitivityCallback;
 
 // ------------------------------ Helpers ----------------------------------
 
@@ -253,17 +344,33 @@ static void endGesture(uint32_t now) {
 // ------------------------------ Arduino ----------------------------------
 
 void setup() {
+  Serial.begin(115200);
 
   // INITIALIZE DISPLAY FIRST
   tft.init();
   tft.setBrightness(255);
   tft.fillScreen(TFT_BLACK);
 
-  // START BLUETOOTH AFTER DISPLAY INITIALIZATION
+  // START BLUETOOTH
   mouse.begin();
 
+  // ATTACH CALLBACK TO PRE-REGISTERED CHARACTERISTIC
+  NimBLECharacteristic* sensitivityCharacteristic =
+      mouse.getSensitivityCharacteristic();
+
+  if (sensitivityCharacteristic != nullptr) {
+    sensitivityCharacteristic->setCallbacks(
+        &sensitivityCallback
+    );
+
+    Serial.println("Sensitivity GATT characteristic ready!");
+  } else {
+    Serial.println("ERROR: Sensitivity characteristic not found!");
+  }
+
   // INITIALIZE PHYSICAL BUTTONS
-  pinMode(PIN_BTN_LEFT, INPUT_PULLUP);
+  // GPIO 35 requires an external pull-up resistor to 3.3V
+  pinMode(PIN_BTN_LEFT, INPUT);
   pinMode(PIN_BTN_RIGHT, INPUT_PULLUP);
 
   for (int i = 0; i < MAX_TRAIL; i++) {
