@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 import {
@@ -9,10 +9,19 @@ import {
 } from './services/settings'
 
 import {
+  pointerSpeedLevelToSensitivity,
+  sensitivityToPointerSpeedLevel,
+} from './services/bluetooth'
+
+import {
   connectDevice,
   disconnectDevice,
-  getConnectedDevice,
+  isDeviceConnected,
+  subscribeToDeviceUpdates,
+  updateDeviceSensitivity,
 } from './services/deviceManager'
+
+import type { TrackpadDisconnectReason } from './services/deviceManager'
 
 import type {
   TrackpadSettings,
@@ -26,6 +35,8 @@ function App() {
 
   const [settings, setSettings] =
     useState<TrackpadSettings>(loadSettings)
+  const pointerSpeedRef = useRef(settings.pointerSpeed)
+  const wasConnectedRef = useRef(false)
 
   const [device, setDevice] = useState<TrackpadDevice | null>(null)
   const [isConnecting, setIsConnecting] = useState(false)
@@ -40,6 +51,32 @@ function App() {
     saveSettings(settings)
   }, [settings])
 
+  useEffect(() => {
+    pointerSpeedRef.current = settings.pointerSpeed
+  }, [settings.pointerSpeed])
+
+  useEffect(
+    () =>
+      subscribeToDeviceUpdates(
+        (
+          nextDevice: TrackpadDevice | null,
+          disconnectReason?: TrackpadDisconnectReason
+        ) => {
+          setDevice(nextDevice)
+
+          if (nextDevice) {
+            wasConnectedRef.current = true
+          } else if (wasConnectedRef.current) {
+            wasConnectedRef.current = false
+            if (disconnectReason === 'unexpected') {
+              setConnectionError('Bluetooth connection was lost.')
+            }
+          }
+        }
+      ),
+    []
+  )
+
   async function handleConnect() {
     setIsConnecting(true)
     setConnectionError('')
@@ -47,21 +84,20 @@ function App() {
     try {
       const connected = await connectDevice()
       setDevice(connected)
-
-      const bluetoothDevice = getConnectedDevice()
-
-      bluetoothDevice?.addEventListener(
-        'gattserverdisconnected',
-        () => {
-          setDevice(null)
-        },
-        { once: true }
+      const pointerSpeed = sensitivityToPointerSpeedLevel(
+        connected.sensitivity
       )
+      pointerSpeedRef.current = pointerSpeed
+      setSettings((previous) => ({
+        ...previous,
+        pointerSpeed,
+      }))
     } catch (error) {
       // Canceling the Bluetooth picker is not treated as an error.
       if (
         error instanceof DOMException &&
-        error.name === 'NotFoundError'
+        (error.name === 'NotFoundError' ||
+          error.name === 'AbortError')
       ) {
         setConnectionError('')
       } else {
@@ -78,11 +114,39 @@ function App() {
 
   function handleDisconnect() {
     disconnectDevice()
-    setDevice(null)
     setConnectionError('')
   }
 
+  function handlePointerSpeedChange(level: number) {
+    if (level === pointerSpeedRef.current) return
+
+    pointerSpeedRef.current = level
+    setSettings((previous) => ({
+      ...previous,
+      pointerSpeed: level,
+    }))
+
+    if (!device || !isDeviceConnected()) return
+
+    const sensitivity = pointerSpeedLevelToSensitivity(level)
+
+    setConnectionError('')
+    void updateDeviceSensitivity(sensitivity).catch((error: unknown) => {
+      if (!isDeviceConnected()) return
+
+      setConnectionError(
+        error instanceof Error
+          ? `Unable to update sensitivity: ${error.message}`
+          : 'Unable to update trackpad sensitivity.'
+      )
+    })
+  }
+
   function restoreDefaults() {
+    if (DEFAULT_SETTINGS.pointerSpeed !== pointerSpeedRef.current) {
+      handlePointerSpeedChange(DEFAULT_SETTINGS.pointerSpeed)
+    }
+
     setSettings({ ...DEFAULT_SETTINGS })
   }
 
@@ -104,6 +168,8 @@ function App() {
       y: Math.max(0, Math.min(350, y)),
     })
   }
+
+  const batteryPercentage = device?.battery.percentage ?? null
 
   return (
     <div className="app">
@@ -145,7 +211,7 @@ function App() {
 
           <div className="sidebar-status">
             <span className={`status-dot ${device ? 'connected' : ''}`} />
-            {device ? 'Connected' : 'Not Connected · Demo Mode'}
+            {device ? 'Connected' : 'Not Connected'}
           </div>
         </div>
       </aside>
@@ -164,7 +230,7 @@ function App() {
           <div className="header-actions">
             <div className="connection-status">
               <span className={`status-dot ${device ? 'connected' : ''}`} />
-              {device ? 'ESP32 Connected' : 'ESP32 Not Connected'}
+              {device ? `${device.name} Connected` : 'ESP32 Not Connected'}
             </div>
 
             {device ? (
@@ -229,13 +295,15 @@ function App() {
 
               <div className="surface-footer">
                 <div>
-                  <span>Protocol</span>
-                  <strong>Bluetooth LE / USB</strong>
+                  <span>Trackpad Status</span>
+                  <strong>{device?.status ?? 'Disconnected'}</strong>
                 </div>
 
                 <div>
-                  <span>Sync State</span>
-                  <strong>Local Storage</strong>
+                  <span>Sensitivity</span>
+                  <strong>
+                    {device ? `${device.sensitivity.toFixed(2)}x` : '—'}
+                  </strong>
                 </div>
 
                 <div>
@@ -252,17 +320,34 @@ function App() {
                 </div>
 
                 <div className="battery-value">
-                  <span>—</span> %
+                  <span>{batteryPercentage ?? '—'}</span> %
                 </div>
 
                 <div className="battery-bar">
-                  <div />
+                  <div
+                    role="progressbar"
+                    aria-label="Firmware-reported battery level"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={batteryPercentage ?? undefined}
+                    style={{ width: `${batteryPercentage ?? 0}%` }}
+                  />
                 </div>
 
                 <p>
-                  {device
-                    ? 'Connected · Waiting for battery GATT data'
-                    : 'Device not connected · Connect ESP32 to view battery level'}
+                  {!device
+                    ? 'Not connected · Battery level unavailable'
+                    : batteryPercentage === null
+                      ? `Battery level unavailable${
+                          device.batteryError
+                            ? `: ${device.batteryError}`
+                            : '.'
+                        }`
+                      : `Firmware-reported value; not physically measured${
+                          device.batteryError
+                            ? `. ${device.batteryError}`
+                            : '.'
+                        }`}
                 </p>
               </section>
 
@@ -347,10 +432,7 @@ function App() {
                   max="10"
                   value={settings.pointerSpeed}
                   onChange={(event) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      pointerSpeed: Number(event.target.value),
-                    }))
+                    handlePointerSpeedChange(Number(event.target.value))
                   }
                 />
 
@@ -359,6 +441,12 @@ function App() {
                     <span key={index}>{index + 1}</span>
                   ))}
                 </div>
+
+                <p className="panel-description">
+                  {device
+                    ? `ESP32 sensitivity: ${device.sensitivity.toFixed(2)} (0.5–3.0)`
+                    : 'Changes are saved locally and sync when connected.'}
+                </p>
               </div>
 
               <div className="toggle-control">
@@ -479,7 +567,11 @@ function App() {
 
                 <div>
                   <span>Battery</span>
-                  <strong>Unavailable</strong>
+                  <strong>
+                    {batteryPercentage === null
+                      ? 'Unavailable'
+                      : `${batteryPercentage}% · firmware-reported`}
+                  </strong>
                 </div>
 
                 <button
@@ -494,8 +586,8 @@ function App() {
         )}
 
         <footer className="app-footer">
-          Demo interface — settings are stored locally until synced with
-          Windows or ESP32 hardware. Build 0.1.0
+          Pointer sensitivity syncs over BLE when connected; other settings
+          remain local. Build 0.1.0
         </footer>
       </main>
     </div>

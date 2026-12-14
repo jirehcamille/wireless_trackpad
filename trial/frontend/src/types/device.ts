@@ -9,6 +9,10 @@ export interface TrackpadDevice {
   name: string
   id: string
   connectionStatus: ConnectionStatus
+  status: string
+  sensitivity: number
+  battery: BatteryInfo
+  batteryError: string | null
 }
 
 export interface BatteryInfo {
