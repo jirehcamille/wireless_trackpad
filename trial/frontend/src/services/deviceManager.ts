@@ -3,9 +3,13 @@ import type { TrackpadDevice } from '../types/device'
 import {
   connectToTrackpad,
   disconnectTrackpad,
+  getPreviouslyAuthorizedTrackpad,
   isTrackpadConnected,
+  logBluetoothDiagnostic,
+  logBluetoothDiagnosticError,
   onTrackpadDisconnect,
   parseBatteryLevel,
+  reconnectToTrackpad,
   validateSensitivity,
   writeSensitivity,
 } from './bluetooth'
@@ -13,6 +17,10 @@ import {
 import type { TrackpadGattSession } from './bluetooth'
 
 export type TrackpadDisconnectReason = 'intentional' | 'unexpected'
+export type TrackpadReconnectResult =
+  | { status: 'connected'; device: TrackpadDevice }
+  | { status: 'unsupported' }
+  | { status: 'not-found' }
 
 type DeviceUpdateListener = (
   device: TrackpadDevice | null,
@@ -29,13 +37,17 @@ interface SensitivityWriteRequest {
 
 let connectedSession: TrackpadGattSession | null = null
 let currentDevice: TrackpadDevice | null = null
+let rememberedDevice: BluetoothDevice | null = null
 let removeDisconnectListener: (() => void) | null = null
 let removeBatteryListener: (() => void) | null = null
-let connectPromise: Promise<TrackpadDevice> | null = null
+let connectPromise: Promise<TrackpadDevice | null> | null = null
+let reconnectPromise: Promise<TrackpadReconnectResult> | null = null
+let unexpectedReconnectPromise: Promise<TrackpadReconnectResult> | null = null
 let connectAbortController: AbortController | null = null
 let pendingSensitivityWrite: SensitivityWriteRequest | null = null
 let inFlightSensitivityWrite: SensitivityWriteRequest | null = null
 let sensitivityWriteRunner: Promise<void> | null = null
+let sessionCleanupPromise: Promise<void> | null = null
 
 const deviceListeners = new Set<DeviceUpdateListener>()
 
@@ -48,6 +60,12 @@ function publishDevice(
   disconnectReason?: TrackpadDisconnectReason
 ): void {
   currentDevice = device
+  logBluetoothDiagnostic('Manager publishing device update', {
+    state: device?.connectionStatus ?? 'disconnected',
+    deviceName: device?.name,
+    disconnectReason,
+    subscriberCount: deviceListeners.size,
+  })
   deviceListeners.forEach((listener) =>
     listener(device, disconnectReason)
   )
@@ -57,7 +75,18 @@ function clearConnection(
   session: TrackpadGattSession,
   disconnectReason: TrackpadDisconnectReason
 ): void {
-  if (connectedSession !== session) return
+  if (connectedSession !== session) {
+    logBluetoothDiagnostic('Ignoring cleanup for stale GATT session', {
+      deviceName: session.device.name ?? 'Unknown Trackpad',
+      disconnectReason,
+    })
+    return
+  }
+
+  logBluetoothDiagnostic('Clearing active GATT session', {
+    deviceName: session.device.name ?? 'Unknown Trackpad',
+    disconnectReason,
+  })
 
   if (pendingSensitivityWrite) {
     pendingSensitivityWrite.reject(
@@ -65,6 +94,9 @@ function clearConnection(
     )
     pendingSensitivityWrite = null
   }
+  inFlightSensitivityWrite?.reject(
+    new Error('The trackpad disconnected before the write completed.')
+  )
 
   removeDisconnectListener?.()
   removeDisconnectListener = null
@@ -72,6 +104,22 @@ function clearConnection(
   removeBatteryListener = null
   connectedSession = null
   publishDevice(null, disconnectReason)
+}
+
+async function waitForSensitivityWrites(): Promise<void> {
+  const pendingWrites = sensitivityWriteRunner
+  if (!pendingWrites) return
+
+  logBluetoothDiagnostic('Waiting for previous sensitivity write to finish')
+  await pendingWrites
+}
+
+async function waitForSessionCleanup(): Promise<void> {
+  const pendingCleanup = sessionCleanupPromise
+  if (!pendingCleanup) return
+
+  logBluetoothDiagnostic('Waiting for previous GATT session cleanup')
+  await pendingCleanup
 }
 
 function processSensitivityWrites(): Promise<void> {
@@ -188,11 +236,33 @@ function createTrackpadDevice(
 }
 
 async function connectAndRead(
-  signal: AbortSignal
+  signal: AbortSignal,
+  device?: BluetoothDevice
 ): Promise<TrackpadDevice> {
-  const session = await connectToTrackpad(signal)
+  await waitForSessionCleanup()
+  await waitForSensitivityWrites()
+  logBluetoothDiagnostic('Manager connection setup started', {
+    connectionType: device ? 'authorized reconnect' : 'manual discovery',
+    deviceName: device?.name,
+  })
+  const session = device
+    ? await reconnectToTrackpad(device, signal)
+    : await connectToTrackpad(signal, (selectedDevice) => {
+        rememberedDevice = selectedDevice
+        logBluetoothDiagnostic(
+          'Manager retained selected BluetoothDevice before GATT setup',
+          {
+            deviceName: selectedDevice.name,
+            deviceId: selectedDevice.id,
+          }
+        )
+      })
+  logBluetoothDiagnostic('Bluetooth GATT setup returned to manager', {
+    deviceName: session.device.name ?? 'Unknown Trackpad',
+    gattConnected: isTrackpadConnected(session.device),
+  })
   if (signal.aborted) {
-    disconnectTrackpad(session.device)
+    await disconnectTrackpad(session.device)
     throw new DOMException(
       'The Bluetooth connection attempt was cancelled.',
       'AbortError'
@@ -203,12 +273,23 @@ async function connectAndRead(
     throw new Error('The Bluetooth connection closed during setup.')
   }
 
+  rememberedDevice = session.device
   connectedSession = session
-  publishDevice(createTrackpadDevice(session))
   removeDisconnectListener = onTrackpadDisconnect(
     session.device,
-    () => clearConnection(session, 'unexpected')
+    () => {
+      logBluetoothDiagnostic('gattserverdisconnected event received', {
+        deviceName: session.device.name ?? 'Unknown Trackpad',
+        isCurrentSession: connectedSession === session,
+      })
+      clearConnection(session, 'unexpected')
+    }
   )
+  publishDevice(createTrackpadDevice(session))
+  logBluetoothDiagnostic('Manager accepted GATT session', {
+    deviceName: session.device.name ?? 'Unknown Trackpad',
+    gattConnected: isTrackpadConnected(session.device),
+  })
 
   const batteryCharacteristic = session.batteryCharacteristic
   if (batteryCharacteristic) {
@@ -259,7 +340,14 @@ async function connectAndRead(
     }
 
     try {
+      logBluetoothDiagnostic('Starting battery notifications', {
+        deviceName: session.device.name ?? 'Unknown Trackpad',
+      })
       await batteryCharacteristic.startNotifications()
+      logBluetoothDiagnostic('Battery notifications started', {
+        deviceName: session.device.name ?? 'Unknown Trackpad',
+        gattConnected: isTrackpadConnected(session.device),
+      })
     } catch (error) {
       if (signal.aborted) {
         throw new DOMException(
@@ -268,6 +356,11 @@ async function connectAndRead(
         )
       }
 
+      logBluetoothDiagnosticError(
+        'Battery notifications failed; preserving GATT session',
+        error,
+        { deviceName: session.device.name ?? 'Unknown Trackpad' }
+      )
       if (connectedSession === session && currentDevice) {
         publishDevice({
           ...currentDevice,
@@ -288,8 +381,15 @@ async function connectAndRead(
     !currentDevice ||
     !isTrackpadConnected(session.device)
   ) {
+    logBluetoothDiagnostic('GATT session failed final setup validation', {
+      deviceName: session.device.name ?? 'Unknown Trackpad',
+      aborted: signal.aborted,
+      isCurrentSession: connectedSession === session,
+      hasCurrentDevice: currentDevice !== null,
+      gattConnected: isTrackpadConnected(session.device),
+    })
     clearConnection(session, signal.aborted ? 'intentional' : 'unexpected')
-    disconnectTrackpad(session.device)
+    await disconnectTrackpad(session.device)
     if (signal.aborted) {
       throw new DOMException(
         'The Bluetooth connection attempt was cancelled.',
@@ -300,11 +400,18 @@ async function connectAndRead(
     throw new Error('The Bluetooth connection closed during setup.')
   }
 
+  logBluetoothDiagnostic('Manager connection setup completed', {
+    deviceName: session.device.name ?? 'Unknown Trackpad',
+    gattConnected: isTrackpadConnected(session.device),
+  })
   return currentDevice
 }
 
-export async function connectDevice(): Promise<TrackpadDevice> {
+async function runConnection(
+  connect: (signal: AbortSignal) => Promise<TrackpadDevice | null>
+): Promise<TrackpadDevice | null> {
   if (connectPromise) {
+    logBluetoothDiagnostic('Reusing in-progress connection promise')
     return connectPromise
   }
 
@@ -313,47 +420,201 @@ export async function connectDevice(): Promise<TrackpadDevice> {
     isTrackpadConnected(connectedSession.device) &&
     currentDevice
   ) {
+    logBluetoothDiagnostic('Reusing established GATT session', {
+      deviceName: connectedSession.device.name ?? 'Unknown Trackpad',
+      gattConnected: isTrackpadConnected(connectedSession.device),
+    })
     return currentDevice
   }
 
   if (connectedSession) {
+    logBluetoothDiagnostic('Found stale GATT session before new attempt', {
+      deviceName: connectedSession.device.name ?? 'Unknown Trackpad',
+      gattConnected: isTrackpadConnected(connectedSession.device),
+    })
     clearConnection(connectedSession, 'unexpected')
   }
 
   const abortController = new AbortController()
   connectAbortController = abortController
-  const pendingConnection = connectAndRead(abortController.signal)
+  logBluetoothDiagnostic('Starting manager connection promise')
+  const pendingConnection = connect(abortController.signal)
   connectPromise = pendingConnection
 
   try {
     return await pendingConnection
+  } catch (error) {
+    logBluetoothDiagnosticError('Manager connection promise rejected', error)
+    throw error
   } finally {
     if (connectPromise === pendingConnection) {
       connectPromise = null
       connectAbortController = null
+      logBluetoothDiagnostic('Manager connection promise cleared')
     }
   }
+}
+
+export async function connectDevice(): Promise<TrackpadDevice> {
+  logBluetoothDiagnostic('Manual connect requested')
+  const device = await runConnection((signal) => connectAndRead(signal))
+  if (device) return device
+
+  return connectDevice()
+}
+
+/**
+ * Reconnect to an authorized device without opening the Bluetooth picker.
+ * Returns null when no previously authorized trackpad is available.
+ */
+export function reconnectDevice(): Promise<TrackpadReconnectResult> {
+  if (reconnectPromise) {
+    logBluetoothDiagnostic('Reusing in-progress reconnect promise')
+    return reconnectPromise
+  }
+
+  let lookupStatus: 'unsupported' | 'not-found' | 'found' | null = null
+  const pendingReconnect = runConnection(async (signal) => {
+    if (rememberedDevice) {
+      lookupStatus = 'found'
+      logBluetoothDiagnostic('Reconnecting with in-memory BluetoothDevice', {
+        deviceName: rememberedDevice.name,
+      })
+      return connectAndRead(signal, rememberedDevice)
+    }
+
+    const lookup = await getPreviouslyAuthorizedTrackpad()
+    lookupStatus = lookup.status
+    logBluetoothDiagnostic('Authorized-device lookup completed', {
+      result: lookup.status,
+    })
+    if (lookup.status !== 'found') return null
+
+    rememberedDevice = lookup.device
+    return connectAndRead(signal, lookup.device)
+  }).then((device): TrackpadReconnectResult => {
+    if (device) return { status: 'connected', device }
+    return lookupStatus === 'unsupported'
+      ? { status: 'unsupported' }
+      : { status: 'not-found' }
+  })
+
+  reconnectPromise = pendingReconnect
+  const clearReconnectPromise = () => {
+    if (reconnectPromise === pendingReconnect) {
+      reconnectPromise = null
+    }
+  }
+  void pendingReconnect.then(clearReconnectPromise, clearReconnectPromise)
+
+  return pendingReconnect
+}
+
+export function reconnectAfterUnexpectedDisconnect(): Promise<TrackpadReconnectResult> {
+  if (unexpectedReconnectPromise) {
+    logBluetoothDiagnostic('Reusing in-progress unexpected reconnect promise')
+    return unexpectedReconnectPromise
+  }
+
+  const pendingReconnect = (async (): Promise<TrackpadReconnectResult> => {
+    const activeReconnect = reconnectPromise
+    const activeConnection = connectPromise
+
+    if (activeReconnect) {
+      try {
+        await activeReconnect
+      } catch (error) {
+        logBluetoothDiagnosticError(
+          'Previous reconnect ended before disconnect recovery',
+          error
+        )
+      }
+    } else if (activeConnection) {
+      try {
+        await activeConnection
+      } catch (error) {
+        logBluetoothDiagnosticError(
+          'Previous connection ended before disconnect recovery',
+          error
+        )
+      }
+    }
+
+    if (
+      connectedSession &&
+      currentDevice &&
+      isTrackpadConnected(connectedSession.device)
+    ) {
+      return { status: 'connected', device: currentDevice }
+    }
+
+    return reconnectDevice()
+  })()
+
+  unexpectedReconnectPromise = pendingReconnect
+  const clearUnexpectedReconnectPromise = () => {
+    if (unexpectedReconnectPromise === pendingReconnect) {
+      unexpectedReconnectPromise = null
+    }
+  }
+  void pendingReconnect.then(
+    clearUnexpectedReconnectPromise,
+    clearUnexpectedReconnectPromise
+  )
+
+  return pendingReconnect
+}
+
+export function hasReconnectableDevice(): boolean {
+  return rememberedDevice !== null
 }
 
 export function subscribeToDeviceUpdates(
   listener: DeviceUpdateListener
 ): () => void {
   deviceListeners.add(listener)
+  logBluetoothDiagnostic('Device update subscriber registered', {
+    subscriberCount: deviceListeners.size,
+    initialState: currentDevice?.connectionStatus ?? 'disconnected',
+  })
   listener(currentDevice)
 
   return () => {
     deviceListeners.delete(listener)
+    logBluetoothDiagnostic('Device update subscriber removed', {
+      subscriberCount: deviceListeners.size,
+    })
   }
 }
 
-export function disconnectDevice(): void {
+export async function disconnectDevice(): Promise<void> {
+  logBluetoothDiagnostic('Manual disconnect requested', {
+    hasConnectionAttempt: connectPromise !== null,
+    hasActiveSession: connectedSession !== null,
+    deviceName: connectedSession?.device.name,
+  })
   connectAbortController?.abort()
 
   const session = connectedSession
-  if (!session) return
+  if (!session) {
+    logBluetoothDiagnostic('No active GATT session to disconnect')
+    return
+  }
 
   clearConnection(session, 'intentional')
-  disconnectTrackpad(session.device)
+  const cleanup = (async () => {
+    await disconnectTrackpad(session.device)
+    await waitForSensitivityWrites()
+  })()
+  sessionCleanupPromise = cleanup
+
+  try {
+    await cleanup
+  } finally {
+    if (sessionCleanupPromise === cleanup) {
+      sessionCleanupPromise = null
+    }
+  }
 }
 
 export function isDeviceConnected(): boolean {

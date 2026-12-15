@@ -5,11 +5,15 @@
 #include <NimBLEDevice.h>
 #include <math.h>
 #include <stdlib.h>
+#include <vector>
 
 LGFX tft;
 
 // -------------------------- Bluetooth HID -------------------------------
 HijelBLEMouse mouse("ESP32_Trackpad", "ESP32", 100, 5, true);
+static constexpr char TRACKPAD_SERVICE_UUID[] =
+    "12345678-1234-1234-1234-1234567890AB";
+static constexpr uint32_t BLE_DIAGNOSTIC_INTERVAL_MS = 250;
 
 // ------------------------------ Pin out ----------------------------------
 static constexpr int PIN_BTN_LEFT = 35;
@@ -80,6 +84,85 @@ static ButtonState btnLeft = {
 static ButtonState btnRight = {
   PIN_BTN_RIGHT, MouseButton::Right, false, false, 0
 };
+
+static int logBluetoothGapDiagnostic(ble_gap_event* event, void*) {
+  if (event && event->type == BLE_GAP_EVENT_ADV_COMPLETE) {
+    Serial.printf(
+        "[BLE DIAG] Advertising stop event, reason=%d\n",
+        event->adv_complete.reason
+    );
+  }
+
+  return 0;
+}
+
+static void logBluetoothDiagnostics(uint32_t now) {
+  static uint32_t lastLogMs = 0;
+  static bool peerSnapshotInitialized = false;
+  static std::vector<uint16_t> previousPeerHandles;
+  static bool hidStateInitialized = false;
+  static bool previousHidPaired = false;
+  static bool advertisingStateInitialized = false;
+  static bool previousAdvertisingState = false;
+
+  if (now - lastLogMs < BLE_DIAGNOSTIC_INTERVAL_MS) return;
+  lastLogMs = now;
+
+  NimBLEServer* server = mouse.getServer();
+  if (!server) return;
+
+  const std::vector<uint16_t> peerHandles = server->getPeerDevices();
+  const uint8_t activePeerCount = server->getConnectedCount();
+  if (!peerSnapshotInitialized || peerHandles != previousPeerHandles) {
+    Serial.printf(
+        "[BLE DIAG] Active peers=%u handles=",
+        static_cast<unsigned>(activePeerCount)
+    );
+
+    if (peerHandles.empty()) {
+      Serial.print("none");
+    } else {
+      for (size_t i = 0; i < peerHandles.size(); ++i) {
+        Serial.printf(
+            "%s0x%04X",
+            i == 0 ? "" : ",",
+            static_cast<unsigned>(peerHandles[i])
+        );
+      }
+    }
+
+    Serial.println();
+    previousPeerHandles = peerHandles;
+    peerSnapshotInitialized = true;
+  }
+
+  const bool hidPaired = mouse.isPaired();
+  if (!hidStateInitialized || hidPaired != previousHidPaired) {
+    Serial.printf(
+        "[BLE DIAG] HID peer identified=%s\n",
+        hidPaired ? "yes" : "no"
+    );
+    previousHidPaired = hidPaired;
+    hidStateInitialized = true;
+  }
+
+  NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
+  if (advertising) {
+    const bool advertisingNow = advertising->isAdvertising();
+    if (
+        !advertisingStateInitialized ||
+        advertisingNow != previousAdvertisingState
+    ) {
+      Serial.printf(
+          "[BLE DIAG] Advertising %s (active peers=%u)\n",
+          advertisingNow ? "started" : "stopped",
+          static_cast<unsigned>(activePeerCount)
+      );
+      previousAdvertisingState = advertisingNow;
+      advertisingStateInitialized = true;
+    }
+  }
+}
 
 // ---------------- CUSTOM GATT SENSITIVITY -------------------------------
 
@@ -352,7 +435,39 @@ void setup() {
   tft.fillScreen(TFT_BLACK);
 
   // START BLUETOOTH
+  mouse.setLogLevel(HIDLogLevel::Normal);
+  Serial.println("[BLE DIAG] BEFORE mouse.begin()");
   mouse.begin();
+  Serial.println("[BLE DIAG] AFTER mouse.begin()");
+  if (!NimBLEDevice::setCustomGapHandler(logBluetoothGapDiagnostic)) {
+    Serial.println("[BLE DIAG] Unable to register GAP diagnostic listener");
+  }
+
+  NimBLEServer* server = mouse.getServer();
+  NimBLEService* trackpadService =
+      server ? server->getServiceByUUID(TRACKPAD_SERVICE_UUID) : nullptr;
+  NimBLECharacteristic* statusCharacteristic =
+      trackpadService
+          ? trackpadService->getCharacteristic(
+                "12345678-1234-1234-1234-1234567890AC"
+            )
+          : nullptr;
+  NimBLECharacteristic* sensitivityDiagnosticCharacteristic =
+      trackpadService
+          ? trackpadService->getCharacteristic(
+                "12345678-1234-1234-1234-1234567890AD"
+            )
+          : nullptr;
+
+  Serial.printf(
+      "[BLE DIAG] Trackpad service %s registered=%s started=%s "
+      "status-characteristic=%s sensitivity-characteristic=%s\n",
+      TRACKPAD_SERVICE_UUID,
+      trackpadService ? "yes" : "no",
+      trackpadService && trackpadService->isStarted() ? "yes" : "no",
+      statusCharacteristic ? "yes" : "no",
+      sensitivityDiagnosticCharacteristic ? "yes" : "no"
+  );
 
   // ATTACH CALLBACK TO PRE-REGISTERED CHARACTERISTIC
   NimBLECharacteristic* sensitivityCharacteristic =
@@ -386,6 +501,7 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
+  logBluetoothDiagnostics(now);
 
   bool leftChanged = pollButton(btnLeft, now);
   bool rightChanged = pollButton(btnRight, now);

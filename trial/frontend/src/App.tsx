@@ -11,12 +11,18 @@ import {
 import {
   pointerSpeedLevelToSensitivity,
   sensitivityToPointerSpeedLevel,
+  TrackpadDiscoveryError,
+  logBluetoothDiagnostic,
+  logBluetoothDiagnosticError,
 } from './services/bluetooth'
 
 import {
   connectDevice,
   disconnectDevice,
+  hasReconnectableDevice,
   isDeviceConnected,
+  reconnectAfterUnexpectedDisconnect,
+  reconnectDevice,
   subscribeToDeviceUpdates,
   updateDeviceSensitivity,
 } from './services/deviceManager'
@@ -29,6 +35,11 @@ import type {
 } from './types/device'
 
 type Page = 'Dashboard' | 'General Settings'
+type ConnectionAction =
+  | 'connecting'
+  | 'reconnecting'
+  | 'disconnecting'
+  | null
 
 function App() {
   const [activePage, setActivePage] = useState<Page>('Dashboard')
@@ -37,9 +48,13 @@ function App() {
     useState<TrackpadSettings>(loadSettings)
   const pointerSpeedRef = useRef(settings.pointerSpeed)
   const wasConnectedRef = useRef(false)
+  const automaticReconnectAttemptedRef = useRef(false)
+  const automaticReconnectPendingRef = useRef(false)
 
   const [device, setDevice] = useState<TrackpadDevice | null>(null)
-  const [isConnecting, setIsConnecting] = useState(false)
+  const [connectionAction, setConnectionAction] =
+    useState<ConnectionAction>('reconnecting')
+  const [connectionDiagnostic, setConnectionDiagnostic] = useState('')
   const [connectionError, setConnectionError] = useState('')
 
   const [cursorPosition, setCursorPosition] = useState({
@@ -55,50 +70,183 @@ function App() {
     pointerSpeedRef.current = settings.pointerSpeed
   }, [settings.pointerSpeed])
 
-  useEffect(
-    () =>
-      subscribeToDeviceUpdates(
-        (
-          nextDevice: TrackpadDevice | null,
-          disconnectReason?: TrackpadDisconnectReason
-        ) => {
-          setDevice(nextDevice)
+  useEffect(() => {
+    let active = true
+    const unsubscribe = subscribeToDeviceUpdates(
+      (
+        nextDevice: TrackpadDevice | null,
+        disconnectReason?: TrackpadDisconnectReason
+      ) => {
+        logBluetoothDiagnostic('React received manager state update', {
+          state: nextDevice?.connectionStatus ?? 'disconnected',
+          deviceName: nextDevice?.name,
+          disconnectReason,
+        })
+        setDevice(nextDevice)
 
-          if (nextDevice) {
-            wasConnectedRef.current = true
-          } else if (wasConnectedRef.current) {
-            wasConnectedRef.current = false
-            if (disconnectReason === 'unexpected') {
-              setConnectionError('Bluetooth connection was lost.')
+        if (nextDevice) {
+          if (!automaticReconnectPendingRef.current) {
+            automaticReconnectAttemptedRef.current = false
+          }
+          if (!wasConnectedRef.current) {
+            const pointerSpeed = sensitivityToPointerSpeedLevel(
+              nextDevice.sensitivity
+            )
+            pointerSpeedRef.current = pointerSpeed
+            setSettings((previous) =>
+              previous.pointerSpeed === pointerSpeed
+                ? previous
+                : { ...previous, pointerSpeed }
+            )
+          }
+          wasConnectedRef.current = true
+        } else if (wasConnectedRef.current) {
+          wasConnectedRef.current = false
+          if (disconnectReason === 'unexpected') {
+            if (automaticReconnectAttemptedRef.current) {
+              setConnectionError('Bluetooth connection was lost. Use Connect Device to reconnect.')
+              return
             }
+
+            automaticReconnectAttemptedRef.current = true
+            automaticReconnectPendingRef.current = true
+            setConnectionAction('reconnecting')
+            setConnectionDiagnostic('')
+            setConnectionError('')
+            logBluetoothDiagnostic(
+              'Unexpected disconnect; starting one controlled reconnect attempt'
+            )
+
+            void reconnectAfterUnexpectedDisconnect()
+              .then((result) => {
+                if (!active || result.status === 'connected') return
+
+                setConnectionDiagnostic(
+                  result.status === 'unsupported'
+                    ? 'Automatic reconnect is unavailable in this browser. Use Connect Device.'
+                    : 'The authorized ESP32 was not available. Use Connect Device to retry.'
+                )
+              })
+              .catch((error: unknown) => {
+                if (!active) return
+
+                logBluetoothDiagnosticError(
+                  'Automatic reconnect after disconnect failed',
+                  error
+                )
+                if (error instanceof DOMException && error.name === 'AbortError') {
+                  return
+                }
+
+                setConnectionError(
+                  `Automatic GATT reconnect failed: ${
+                    error instanceof Error
+                      ? error.message
+                      : 'Unknown Bluetooth error.'
+                  } Use Connect Device to retry.`
+                )
+              })
+              .finally(() => {
+                automaticReconnectPendingRef.current = false
+                if (active) {
+                  setConnectionAction((current) =>
+                    current === 'reconnecting' ? null : current
+                  )
+                }
+              })
           }
         }
-      ),
-    []
-  )
+      }
+    )
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    logBluetoothDiagnostic('Startup automatic reconnect started')
+    void reconnectDevice()
+      .then((result) => {
+        if (!active) return
+
+        logBluetoothDiagnostic('Startup automatic reconnect resolved', {
+          result: result.status,
+          companionGattConnected: isDeviceConnected(),
+        })
+        setConnectionError('')
+        setConnectionDiagnostic(
+          result.status === 'unsupported'
+            ? 'Automatic reconnect is unavailable because this browser does not support Web Bluetooth getDevices(). Use Connect Device.'
+            : result.status === 'not-found'
+              ? 'No previously authorized ESP32 was found for this site. Use Connect Device to authorize it.'
+              : ''
+        )
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+
+        logBluetoothDiagnosticError(
+          'Startup automatic reconnect failed',
+          error,
+          { companionGattConnected: isDeviceConnected() }
+        )
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return
+        }
+
+        setConnectionDiagnostic('')
+        setConnectionError(
+          hasReconnectableDevice()
+            ? `An authorized ESP32 was found, but its GATT connection failed: ${
+                error instanceof Error ? error.message : 'Unknown GATT error.'
+              }`
+            : `Unable to check for a previously authorized ESP32: ${
+                error instanceof Error
+                  ? error.message
+                  : 'Unknown Bluetooth error.'
+              }`
+        )
+      })
+      .finally(() => {
+        if (!active) return
+
+        logBluetoothDiagnostic('Startup reconnect loading state cleared')
+        setConnectionAction(null)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   async function handleConnect() {
-    setIsConnecting(true)
+    logBluetoothDiagnostic('Connect Device handler started')
+    setConnectionAction('connecting')
+    setConnectionDiagnostic('')
     setConnectionError('')
 
     try {
       const connected = await connectDevice()
-      setDevice(connected)
-      const pointerSpeed = sensitivityToPointerSpeedLevel(
-        connected.sensitivity
-      )
-      pointerSpeedRef.current = pointerSpeed
-      setSettings((previous) => ({
-        ...previous,
-        pointerSpeed,
-      }))
+      logBluetoothDiagnostic('Connect Device handler resolved', {
+        deviceName: connected.name,
+        companionGattConnected: isDeviceConnected(),
+      })
     } catch (error) {
-      // Canceling the Bluetooth picker is not treated as an error.
-      if (
+      logBluetoothDiagnosticError('Connect Device handler failed', error, {
+        companionGattConnected: isDeviceConnected(),
+      })
+      if (error instanceof TrackpadDiscoveryError) {
+        setConnectionDiagnostic(error.message)
+        setConnectionError('')
+      } else if (
         error instanceof DOMException &&
-        (error.name === 'NotFoundError' ||
-          error.name === 'AbortError')
+        error.name === 'AbortError'
       ) {
+        setConnectionDiagnostic('')
         setConnectionError('')
       } else {
         setConnectionError(
@@ -108,13 +256,26 @@ function App() {
         )
       }
     } finally {
-      setIsConnecting(false)
+      logBluetoothDiagnostic('Connect Device loading state cleared')
+      setConnectionAction(null)
     }
   }
 
-  function handleDisconnect() {
-    disconnectDevice()
+  async function handleDisconnect() {
+    setConnectionAction('disconnecting')
     setConnectionError('')
+    try {
+      await disconnectDevice()
+    } catch (error) {
+      logBluetoothDiagnosticError('Manual GATT disconnect failed', error)
+      setConnectionError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to confirm the GATT disconnect.'
+      )
+    } finally {
+      setConnectionAction(null)
+    }
   }
 
   function handlePointerSpeedChange(level: number) {
@@ -169,7 +330,43 @@ function App() {
     })
   }
 
-  const batteryPercentage = device?.battery.percentage ?? null
+  const connectedDevice =
+    device?.connectionStatus === 'connected' && isDeviceConnected()
+      ? device
+      : null
+  const chromeGattStatus = connectedDevice
+    ? 'Connected'
+    : connectionAction === 'reconnecting'
+      ? 'Reconnecting...'
+      : connectionAction === 'connecting'
+        ? 'Connecting...'
+        : connectionAction === 'disconnecting'
+          ? 'Disconnecting...'
+          : 'Disconnected'
+  const websiteStatus = connectedDevice
+    ? 'Trackpad controls active'
+    : connectionAction === 'reconnecting'
+      ? 'Restoring the GATT session'
+      : connectionAction === 'connecting'
+        ? 'Establishing a GATT session'
+        : 'Ready to connect'
+  const batteryPercentage =
+    connectedDevice?.battery.percentage ?? null
+  const isConnecting = connectionAction !== null
+
+  useEffect(() => {
+    logBluetoothDiagnostic('React UI state committed', {
+      companionGatt:
+        connectedDevice?.connectionStatus ?? 'disconnected',
+      deviceName: connectedDevice?.name,
+      connectionAction,
+    })
+  }, [
+    connectedDevice?.connectionStatus,
+    connectedDevice?.id,
+    connectedDevice?.name,
+    connectionAction,
+  ])
 
   return (
     <div className="app">
@@ -210,8 +407,18 @@ function App() {
           <span>v0.1.0</span>
 
           <div className="sidebar-status">
-            <span className={`status-dot ${device ? 'connected' : ''}`} />
-            {device ? 'Connected' : 'Not Connected'}
+            <span
+              className={`status-dot ${
+                connectedDevice ? 'connected' : ''
+              }`}
+            />
+            {connectedDevice
+              ? 'Companion GATT connected'
+              : connectionAction === 'reconnecting'
+                ? 'Reconnecting...'
+                : connectionAction === 'disconnecting'
+                  ? 'Disconnecting...'
+                  : 'Companion GATT disconnected'}
           </div>
         </div>
       </aside>
@@ -229,11 +436,21 @@ function App() {
 
           <div className="header-actions">
             <div className="connection-status">
-              <span className={`status-dot ${device ? 'connected' : ''}`} />
-              {device ? `${device.name} Connected` : 'ESP32 Not Connected'}
+              <span
+                className={`status-dot ${
+                  connectedDevice ? 'connected' : ''
+                }`}
+              />
+              {connectedDevice
+                ? `${connectedDevice.name} · Companion GATT connected`
+                : connectionAction === 'reconnecting'
+                  ? 'Reconnecting to ESP32...'
+                  : connectionAction === 'disconnecting'
+                    ? 'Disconnecting from ESP32...'
+                    : 'Companion GATT disconnected'}
             </div>
 
-            {device ? (
+            {connectedDevice ? (
               <button
                 className="primary-button disconnect-button"
                 onClick={handleDisconnect}
@@ -247,7 +464,11 @@ function App() {
                 disabled={isConnecting}
               >
                 <span>ᛒ</span>
-                {isConnecting ? 'Connecting...' : 'Connect Device'}
+                {connectionAction === 'connecting'
+                  ? 'Connecting...'
+                  : connectionAction === 'disconnecting'
+                    ? 'Disconnecting...'
+                    : 'Connect Device'}
               </button>
             )}
           </div>
@@ -260,6 +481,12 @@ function App() {
               Dismiss
             </button>
           </div>
+        )}
+
+        {connectionDiagnostic && (
+          <p role="status" aria-live="polite">
+            {connectionDiagnostic}
+          </p>
         )}
 
         {activePage === 'Dashboard' && (
@@ -296,13 +523,17 @@ function App() {
               <div className="surface-footer">
                 <div>
                   <span>Trackpad Status</span>
-                  <strong>{device?.status ?? 'Disconnected'}</strong>
+                  <strong>
+                    {connectedDevice?.status ?? 'Disconnected'}
+                  </strong>
                 </div>
 
                 <div>
                   <span>Sensitivity</span>
                   <strong>
-                    {device ? `${device.sensitivity.toFixed(2)}x` : '—'}
+                    {connectedDevice
+                      ? `${connectedDevice.sensitivity.toFixed(2)}x`
+                      : '—'}
                   </strong>
                 </div>
 
@@ -335,17 +566,17 @@ function App() {
                 </div>
 
                 <p>
-                  {!device
+                  {!connectedDevice
                     ? 'Not connected · Battery level unavailable'
                     : batteryPercentage === null
                       ? `Battery level unavailable${
-                          device.batteryError
-                            ? `: ${device.batteryError}`
+                          connectedDevice.batteryError
+                            ? `: ${connectedDevice.batteryError}`
                             : '.'
                         }`
                       : `Firmware-reported value; not physically measured${
-                          device.batteryError
-                            ? `. ${device.batteryError}`
+                          connectedDevice.batteryError
+                            ? `. ${connectedDevice.batteryError}`
                             : '.'
                         }`}
                 </p>
@@ -443,8 +674,8 @@ function App() {
                 </div>
 
                 <p className="panel-description">
-                  {device
-                    ? `ESP32 sensitivity: ${device.sensitivity.toFixed(2)} (0.5–3.0)`
+                  {connectedDevice
+                    ? `ESP32 sensitivity: ${connectedDevice.sensitivity.toFixed(2)} (0.5–3.0)`
                     : 'Changes are saved locally and sync when connected.'}
                 </p>
               </div>
@@ -556,13 +787,23 @@ function App() {
                 <div>
                   <span>Device</span>
                   <strong>
-                    {device?.name ?? 'Wireless Trackpad (Demo)'}
+                    {connectedDevice?.name ?? 'Wireless Trackpad (Demo)'}
                   </strong>
                 </div>
 
                 <div>
-                  <span>Connection</span>
-                  <strong>{device ? 'Connected' : 'Not connected'}</strong>
+                  <span>Windows HID</span>
+                  <strong>Independent; status unavailable to this website</strong>
+                </div>
+
+                <div>
+                  <span>Chrome GATT</span>
+                  <strong>{chromeGattStatus}</strong>
+                </div>
+
+                <div>
+                  <span>Website</span>
+                  <strong>{websiteStatus}</strong>
                 </div>
 
                 <div>
@@ -586,8 +827,8 @@ function App() {
         )}
 
         <footer className="app-footer">
-          Pointer sensitivity syncs over BLE when connected; other settings
-          remain local. Build 0.1.0
+          Pointer sensitivity syncs over the companion GATT connection when
+          connected; other settings remain local. Build 0.1.0
         </footer>
       </main>
     </div>

@@ -11,6 +11,28 @@ export const TRACKPAD_SENSITIVITY_UUID =
 
 export const MIN_SENSITIVITY = 0.5
 export const MAX_SENSITIVITY = 3.0
+const GATT_SERVICE_DISCOVERY_TIMEOUT_MS = 10000
+const GATT_DISCONNECT_TIMEOUT_MS = 5000
+const pendingGattDisconnects = new Map<string, Promise<void>>()
+
+export function logBluetoothDiagnostic(
+  event: string,
+  details: Record<string, unknown> = {}
+): void {
+  if (import.meta.env.DEV) {
+    console.info(`[Trackpad BLE] ${event}`, details)
+  }
+}
+
+export function logBluetoothDiagnosticError(
+  event: string,
+  error: unknown,
+  details: Record<string, unknown> = {}
+): void {
+  if (import.meta.env.DEV) {
+    console.error(`[Trackpad BLE] ${event}`, { ...details, error })
+  }
+}
 
 const OPTIONAL_SERVICES: BluetoothServiceUUID[] = [
   'battery_service',
@@ -28,13 +50,27 @@ export interface TrackpadGattSession {
   batteryCharacteristic: BluetoothRemoteGATTCharacteristic | null
 }
 
+export type AuthorizedTrackpadLookup =
+  | { status: 'unsupported' }
+  | { status: 'not-found' }
+  | { status: 'found'; device: BluetoothDevice }
+
+export class TrackpadDiscoveryError extends Error {
+  constructor() {
+    super(
+      'Manual discovery did not select a device. The picker may have been canceled or no compatible ESP32 was found.'
+    )
+    this.name = 'TrackpadDiscoveryError'
+  }
+}
+
 /**
  * Check whether the browser supports Web Bluetooth.
  */
 export function isBluetoothAvailable(): boolean {
   return (
     typeof navigator !== 'undefined' &&
-    'bluetooth' in navigator
+    Boolean(navigator.bluetooth)
   )
 }
 
@@ -124,52 +160,158 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
-/**
- * Select, connect to, and read the Trackpad GATT characteristics.
- */
-export async function connectToTrackpad(
+class GattServiceDiscoveryTimeoutError extends Error {
+  constructor(serviceUuid: BluetoothServiceUUID) {
+    super(
+      `Timed out after ${GATT_SERVICE_DISCOVERY_TIMEOUT_MS / 1000} seconds discovering GATT service ${serviceUuid}.`
+    )
+    this.name = 'TimeoutError'
+  }
+}
+
+async function getPrimaryServiceWithTimeout(
+  gatt: BluetoothRemoteGATTServer,
+  serviceUuid: BluetoothServiceUUID,
+  deviceName: string
+): Promise<BluetoothRemoteGATTService> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  const startedAt = Date.now()
+  logBluetoothDiagnostic('Starting bounded GATT service discovery', {
+    deviceName,
+    serviceUuid,
+    timeoutMs: GATT_SERVICE_DISCOVERY_TIMEOUT_MS,
+  })
+
+  const servicePromise = gatt.getPrimaryService(serviceUuid)
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new GattServiceDiscoveryTimeoutError(serviceUuid))
+    }, GATT_SERVICE_DISCOVERY_TIMEOUT_MS)
+  })
+
+  try {
+    const service = await Promise.race([servicePromise, timeoutPromise])
+    logBluetoothDiagnostic('Bounded GATT service discovery completed', {
+      deviceName,
+      serviceUuid,
+      elapsedMs: Date.now() - startedAt,
+    })
+    return service
+  } catch (error) {
+    if (error instanceof GattServiceDiscoveryTimeoutError) {
+      logBluetoothDiagnosticError('GATT service discovery timed out', error, {
+        deviceName,
+        serviceUuid,
+        elapsedMs: Date.now() - startedAt,
+      })
+    }
+    throw error
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId)
+    }
+  }
+}
+
+async function initializeTrackpadConnection(
+  device: BluetoothDevice,
   signal?: AbortSignal
 ): Promise<TrackpadGattSession> {
-  if (!isBluetoothAvailable()) {
-    throw new Error(
-      'Web Bluetooth is not supported. Use Chrome or Edge.'
-    )
-  }
-
+  const deviceName = device.name ?? 'Unknown Trackpad'
+  let step = 'checking GATT server'
+  logBluetoothDiagnostic('GATT setup started', { deviceName })
   throwIfAborted(signal)
-  const device = await navigator.bluetooth.requestDevice({
-    filters: [{ namePrefix: TRACKPAD_NAME_PREFIX }],
-    optionalServices: OPTIONAL_SERVICES,
-  })
-  throwIfAborted(signal)
-
   const gatt = device.gatt
   if (!gatt) {
+    logBluetoothDiagnosticError(
+      'GATT setup failed',
+      new Error('The device does not support GATT.'),
+      { deviceName, step }
+    )
     throw new Error('The device does not support GATT.')
   }
 
-  const disconnectOnAbort = () => gatt.disconnect()
+  while (true) {
+    const pendingDisconnect = pendingGattDisconnects.get(device.id)
+    if (!pendingDisconnect) break
+
+    logBluetoothDiagnostic('Waiting for previous GATT disconnect', {
+      deviceName,
+    })
+    await pendingDisconnect
+    throwIfAborted(signal)
+  }
+
+  if (gatt.connected) {
+    logBluetoothDiagnostic(
+      'Closing stale GATT connection before fresh service discovery',
+      { deviceName }
+    )
+    await disconnectTrackpad(device)
+    throwIfAborted(signal)
+  }
+
+  const disconnectOnAbort = () => {
+    void disconnectTrackpad(device).catch((error: unknown) => {
+      logBluetoothDiagnosticError(
+        'GATT disconnect after cancellation failed',
+        error,
+        { deviceName }
+      )
+    })
+  }
+  const logSetupDisconnect = () =>
+    logBluetoothDiagnostic('gattserverdisconnected during GATT setup', {
+      deviceName,
+      step,
+      gattConnected: gatt.connected,
+    })
   signal?.addEventListener('abort', disconnectOnAbort)
+  device.addEventListener('gattserverdisconnected', logSetupDisconnect)
 
   try {
     throwIfAborted(signal)
+    step = 'device.gatt.connect()'
+    logBluetoothDiagnostic('GATT step started', { deviceName, step })
     await gatt.connect()
+    logBluetoothDiagnostic('GATT step completed', {
+      deviceName,
+      step,
+      gattConnected: gatt.connected,
+    })
     throwIfAborted(signal)
 
-    const trackpadService =
-      await gatt.getPrimaryService(TRACKPAD_SERVICE_UUID)
+    step = `getPrimaryService(${TRACKPAD_SERVICE_UUID})`
+    logBluetoothDiagnostic('GATT step started', { deviceName, step })
+    const trackpadService = await getPrimaryServiceWithTimeout(
+      gatt,
+      TRACKPAD_SERVICE_UUID,
+      deviceName
+    )
+    logBluetoothDiagnostic('GATT step completed', { deviceName, step })
     throwIfAborted(signal)
+
+    step = `getCharacteristic(${TRACKPAD_STATUS_UUID})`
+    logBluetoothDiagnostic('GATT step started', { deviceName, step })
     const statusCharacteristic =
       await trackpadService.getCharacteristic(TRACKPAD_STATUS_UUID)
-    throwIfAborted(signal)
-    const sensitivityCharacteristic =
-      await trackpadService.getCharacteristic(TRACKPAD_SENSITIVITY_UUID)
+    logBluetoothDiagnostic('GATT step completed', { deviceName, step })
     throwIfAborted(signal)
 
+    step = `getCharacteristic(${TRACKPAD_SENSITIVITY_UUID})`
+    logBluetoothDiagnostic('GATT step started', { deviceName, step })
+    const sensitivityCharacteristic =
+      await trackpadService.getCharacteristic(TRACKPAD_SENSITIVITY_UUID)
+    logBluetoothDiagnostic('GATT step completed', { deviceName, step })
+    throwIfAborted(signal)
+
+    step = 'read status and sensitivity characteristics'
+    logBluetoothDiagnostic('GATT step started', { deviceName, step })
     const [statusValue, sensitivityValue] = await Promise.all([
       statusCharacteristic.readValue(),
       sensitivityCharacteristic.readValue(),
     ])
+    logBluetoothDiagnostic('GATT step completed', { deviceName, step })
     throwIfAborted(signal)
 
     const status = decodeText(statusValue, 'Status')
@@ -183,19 +325,38 @@ export async function connectToTrackpad(
     let batteryCharacteristic: BluetoothRemoteGATTCharacteristic | null = null
 
     try {
+      step = 'getPrimaryService(battery_service)'
+      logBluetoothDiagnostic('Optional battery GATT step started', {
+        deviceName,
+        step,
+      })
       const batteryService = await gatt.getPrimaryService('battery_service')
+      step = 'getCharacteristic(battery_level)'
       batteryCharacteristic =
         await batteryService.getCharacteristic('battery_level')
       throwIfAborted(signal)
+      step = 'read battery_level'
       const batteryValue = await batteryCharacteristic.readValue()
       throwIfAborted(signal)
       battery.percentage = parseBatteryLevel(batteryValue)
+      logBluetoothDiagnostic('Optional battery GATT setup completed', {
+        deviceName,
+      })
     } catch (error) {
       throwIfAborted(signal)
       batteryError = `Unable to read Battery Level: ${errorMessage(error)}`
+      logBluetoothDiagnosticError(
+        'Optional battery GATT setup failed; continuing without battery data',
+        error,
+        { deviceName, step }
+      )
     }
 
     throwIfAborted(signal)
+    logBluetoothDiagnostic('GATT service and characteristic setup completed', {
+      deviceName,
+      gattConnected: gatt.connected,
+    })
     return {
       device,
       status,
@@ -206,15 +367,147 @@ export async function connectToTrackpad(
       batteryCharacteristic,
     }
   } catch (error) {
-    if (gatt.connected) {
-      gatt.disconnect()
+    logBluetoothDiagnosticError('GATT setup failed', error, {
+      deviceName,
+      step,
+      gattConnected: gatt.connected,
+      aborted: signal?.aborted ?? false,
+    })
+    try {
+      logBluetoothDiagnostic('Disconnecting GATT after setup failure', {
+        deviceName,
+        step,
+      })
+      await disconnectTrackpad(device)
+    } catch (disconnectError) {
+      logBluetoothDiagnosticError(
+        'Unable to confirm GATT disconnect after setup failure',
+        disconnectError,
+        { deviceName, step }
+      )
     }
 
     throwIfAborted(signal)
     throw error
   } finally {
     signal?.removeEventListener('abort', disconnectOnAbort)
+    device.removeEventListener(
+      'gattserverdisconnected',
+      logSetupDisconnect
+    )
   }
+}
+
+/**
+ * Find a previously authorized ESP32 without prompting for device selection.
+ */
+export async function getPreviouslyAuthorizedTrackpad(): Promise<
+  AuthorizedTrackpadLookup
+> {
+  if (!isBluetoothAvailable()) {
+    logBluetoothDiagnostic('Previously authorized lookup unsupported')
+    return { status: 'unsupported' }
+  }
+
+  const bluetooth = navigator.bluetooth
+  if (typeof bluetooth.getDevices !== 'function') {
+    logBluetoothDiagnostic('Previously authorized lookup unsupported')
+    return { status: 'unsupported' }
+  }
+
+  logBluetoothDiagnostic('Looking up previously authorized devices', {
+    origin: window.location.origin,
+  })
+  let devices: BluetoothDevice[]
+  try {
+    devices = await bluetooth.getDevices()
+  } catch (error) {
+    logBluetoothDiagnosticError(
+      'Previously authorized device lookup failed',
+      error
+    )
+    throw error
+  }
+  const device = devices.find((candidate) =>
+    candidate.name?.startsWith(TRACKPAD_NAME_PREFIX)
+  )
+
+  logBluetoothDiagnostic(
+    device
+      ? 'Previously authorized trackpad found'
+      : 'No previously authorized trackpad found',
+    {
+      authorizedDeviceCount: devices.length,
+      deviceName: device?.name,
+      origin: window.location.origin,
+    }
+  )
+  return device ? { status: 'found', device } : { status: 'not-found' }
+}
+
+/**
+ * Select, connect to, and read the Trackpad GATT characteristics.
+ */
+export async function connectToTrackpad(
+  signal?: AbortSignal,
+  onDeviceSelected?: (device: BluetoothDevice) => void
+): Promise<TrackpadGattSession> {
+  if (!isBluetoothAvailable()) {
+    throw new Error(
+      'Web Bluetooth is not supported. Use Chrome or Edge.'
+    )
+  }
+
+  throwIfAborted(signal)
+  let device: BluetoothDevice
+  try {
+    logBluetoothDiagnostic('Opening manual Bluetooth device picker', {
+      namePrefix: TRACKPAD_NAME_PREFIX,
+      serviceFilter: TRACKPAD_SERVICE_UUID,
+      optionalServices: OPTIONAL_SERVICES,
+    })
+    device = await navigator.bluetooth.requestDevice({
+      filters: [
+        { namePrefix: TRACKPAD_NAME_PREFIX },
+        { services: [TRACKPAD_SERVICE_UUID] },
+      ],
+      optionalServices: OPTIONAL_SERVICES,
+    })
+  } catch (error) {
+    logBluetoothDiagnosticError('Manual Bluetooth device picker failed', error)
+    if (error instanceof DOMException && error.name === 'NotFoundError') {
+      throw new TrackpadDiscoveryError()
+    }
+
+    throw error
+  }
+
+  logBluetoothDiagnostic('Manual Bluetooth device selected', {
+    deviceName: device.name ?? 'Unknown Trackpad',
+    origin: window.location.origin,
+  })
+  onDeviceSelected?.(device)
+  throwIfAborted(signal)
+  return initializeTrackpadConnection(device, signal)
+}
+
+/**
+ * Reconnect to an already authorized device using the shared GATT setup.
+ */
+export async function reconnectToTrackpad(
+  device: BluetoothDevice,
+  signal?: AbortSignal
+): Promise<TrackpadGattSession> {
+  if (!isBluetoothAvailable()) {
+    throw new Error(
+      'Web Bluetooth is not supported. Use Chrome or Edge.'
+    )
+  }
+
+  logBluetoothDiagnostic('Reconnecting to authorized Bluetooth device', {
+    deviceName: device.name ?? 'Unknown Trackpad',
+  })
+  return initializeTrackpadConnection(device, signal)
 }
 
 export async function writeSensitivity(
@@ -230,10 +523,81 @@ export async function writeSensitivity(
 /**
  * Disconnect from the ESP32.
  */
-export function disconnectTrackpad(device: BluetoothDevice | null): void {
-  if (device?.gatt?.connected) {
-    device.gatt.disconnect()
+export function disconnectTrackpad(
+  device: BluetoothDevice | null
+): Promise<void> {
+  if (!device) return Promise.resolve()
+  const pendingDisconnect = pendingGattDisconnects.get(device.id)
+  if (pendingDisconnect) return pendingDisconnect
+
+  const gatt = device.gatt
+  if (!gatt?.connected) return Promise.resolve()
+
+  logBluetoothDiagnostic('Requesting GATT disconnect', {
+    deviceName: device.name ?? 'Unknown Trackpad',
+  })
+
+  let resolvePending: () => void = () => undefined
+  let rejectPending: (error: unknown) => void = () => undefined
+  const pending = new Promise<void>((resolve, reject) => {
+    resolvePending = resolve
+    rejectPending = reject
+  })
+
+  let timeoutId: ReturnType<typeof setTimeout> | null = null
+  let settled = false
+  const cleanup = () => {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId)
+      timeoutId = null
+    }
+    device.removeEventListener(
+      'gattserverdisconnected',
+      handleDisconnected
+    )
   }
+  const handleDisconnected = () => {
+    if (settled) return
+    settled = true
+    cleanup()
+    logBluetoothDiagnostic('GATT disconnect completed', {
+      deviceName: device.name ?? 'Unknown Trackpad',
+    })
+    resolvePending()
+  }
+  const failDisconnect = (error: unknown) => {
+    if (settled) return
+    settled = true
+    cleanup()
+    rejectPending(error)
+  }
+
+  const disconnectPromise = pending.finally(() => {
+    if (pendingGattDisconnects.get(device.id) === disconnectPromise) {
+      pendingGattDisconnects.delete(device.id)
+    }
+  })
+
+  try {
+    device.addEventListener(
+      'gattserverdisconnected',
+      handleDisconnected,
+      { once: true }
+    )
+    pendingGattDisconnects.set(device.id, disconnectPromise)
+    timeoutId = setTimeout(() => {
+      failDisconnect(
+        new Error(
+          `Timed out after ${GATT_DISCONNECT_TIMEOUT_MS / 1000} seconds waiting for the GATT disconnect to complete.`
+        )
+      )
+    }, GATT_DISCONNECT_TIMEOUT_MS)
+    gatt.disconnect()
+  } catch (error) {
+    failDisconnect(error)
+  }
+
+  return disconnectPromise
 }
 
 /**
@@ -252,9 +616,15 @@ export function onTrackpadDisconnect(
   device: BluetoothDevice,
   callback: () => void
 ): () => void {
+  logBluetoothDiagnostic('Installing GATT disconnect listener', {
+    deviceName: device.name ?? 'Unknown Trackpad',
+  })
   device.addEventListener('gattserverdisconnected', callback)
 
   return () => {
+    logBluetoothDiagnostic('Removing GATT disconnect listener', {
+      deviceName: device.name ?? 'Unknown Trackpad',
+    })
     device.removeEventListener('gattserverdisconnected', callback)
   }
 }
