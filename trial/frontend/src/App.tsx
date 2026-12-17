@@ -29,6 +29,7 @@ import {
   isDeviceConnected,
   reconnectAfterUnexpectedDisconnect,
   reconnectDevice,
+  readDeviceGestureConfiguration,
   subscribeToDeviceUpdates,
   updateDeviceGestureConfiguration,
   updateDeviceSensitivity,
@@ -62,6 +63,7 @@ function App() {
   const automaticReconnectAttemptedRef = useRef(false)
   const automaticReconnectPendingRef = useRef(false)
 
+  const [configurationReady, setConfigurationReady] = useState(false)
   const [device, setDevice] = useState<TrackpadDevice | null>(null)
   const [connectionAction, setConnectionAction] =
     useState<ConnectionAction>('reconnecting')
@@ -103,6 +105,14 @@ function App() {
             const pointerSpeed = sensitivityToPointerSpeedLevel(
               nextDevice.sensitivity
             )
+            setConfigurationReady(false)
+            void readDeviceGestureConfiguration().then(profile => {
+              if (!active || !isDeviceConnected()) return
+              setSettings(previous => ({ ...previous, gestureProfiles: [...previous.gestureProfiles.filter(p => p.id !== profile.id), profile], activeGestureProfileId: profile.id }))
+              setConfigurationReady(true)
+            }).catch(error => {
+              if (active) setConnectionError(`Configuration readback failed: ${String(error)}`)
+            })
             pointerSpeedRef.current = pointerSpeed
             setSettings((previous) =>
               previous.pointerSpeed === pointerSpeed
@@ -112,6 +122,7 @@ function App() {
           }
           wasConnectedRef.current = true
         } else if (wasConnectedRef.current) {
+          setConfigurationReady(false)
           wasConnectedRef.current = false
           if (disconnectReason === 'unexpected') {
             if (automaticReconnectAttemptedRef.current) {
@@ -426,7 +437,7 @@ function App() {
   const [applyingProfile, setApplyingProfile] = useState(false)
 
   async function applyGestureProfile() {
-    if (!isDeviceConnected() || applyingProfile) return
+    if (!isDeviceConnected() || applyingProfile || !configurationReady) return
     setApplyingProfile(true)
     setConnectionError('')
     setConnectionDiagnostic('')
@@ -884,7 +895,7 @@ function App() {
         {(activePage === 'Gestures' || activePage === 'General Settings') && (
           <section className="panel">
             <p>Customize your gesture and scrolling settings, then select Save Changes to save them to your trackpad.</p>
-            <button className="primary-button" disabled={!connectedDevice?.gestureConfigurationSupported || applyingProfile} onClick={applyGestureProfile}>
+            <button className="primary-button" disabled={!connectedDevice?.gestureConfigurationSupported || applyingProfile || !configurationReady} onClick={applyGestureProfile}>
               {applyingProfile ? 'Saving…' : 'Save Changes'}
             </button>
           </section>
