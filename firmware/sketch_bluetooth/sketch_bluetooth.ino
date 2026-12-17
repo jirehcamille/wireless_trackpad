@@ -28,7 +28,7 @@ static constexpr float ACCEL_MAX_SPD = 25.0f;
 static constexpr float SCROLL_SENS = 0.25f;
 static constexpr bool HORIZ_SCROLL = true;
 
-static constexpr int MAX_FINGERS = 5;
+static constexpr int MAX_FINGERS = 2;
 static constexpr int TRAIL_PER_FING = 12;
 static constexpr int MAX_TRAIL = MAX_FINGERS * TRAIL_PER_FING;
 static constexpr int TRAIL_STEP_MS = 16;
@@ -42,7 +42,7 @@ static constexpr uint8_t GESTURE_CONFIG_VERSION = 1;
 static constexpr uint8_t GESTURE_CONFIG_HEADER_SIZE = 11;
 static constexpr uint8_t GESTURE_CONFIG_RULE_SIZE = 8;
 static constexpr uint8_t GESTURE_CONFIG_CRC_SIZE = 2;
-static constexpr uint8_t GESTURE_DRIVER_MAX_POINTS = 5;
+static constexpr uint8_t GESTURE_DRIVER_MAX_POINTS = MAX_FINGERS;
 static constexpr uint8_t GESTURE_FLAGS_ALL = 0xFF;
 
 enum GestureFlag : uint8_t {
@@ -432,7 +432,8 @@ static bool isValidGestureRule(const GestureRule& rule) {
 
 static bool decodeGestureConfiguration(
     const std::string& value,
-    GestureConfiguration& config) {
+    GestureConfiguration& config,
+    bool migrateLegacy = false) {
   const size_t minimumLength =
       GESTURE_CONFIG_HEADER_SIZE + GESTURE_CONFIG_CRC_SIZE;
   if (value.length() < minimumLength) return false;
@@ -468,7 +469,7 @@ static bool decodeGestureConfiguration(
   candidate.doubleTapWindowMs =
       static_cast<uint16_t>(bytes[8]) |
       (static_cast<uint16_t>(bytes[9]) << 8);
-  candidate.ruleCount = ruleCount;
+  candidate.ruleCount = 0;
 
   if (candidate.swipeThreshold < 20 || candidate.swipeThreshold > 180 ||
       candidate.pinchThreshold < 8 || candidate.pinchThreshold > 120 ||
@@ -480,8 +481,8 @@ static bool decodeGestureConfiguration(
   }
 
   size_t offset = GESTURE_CONFIG_HEADER_SIZE;
-  for (uint8_t i = 0; i < candidate.ruleCount; i++) {
-    GestureRule& rule = candidate.rules[i];
+  for (uint8_t i = 0; i < ruleCount; i++) {
+    GestureRule rule = {};
     rule.fingers = bytes[offset];
     rule.type = static_cast<GestureType>(bytes[offset + 1]);
     rule.direction = static_cast<GestureDirection>(bytes[offset + 2]);
@@ -493,8 +494,9 @@ static bool decodeGestureConfiguration(
         (static_cast<uint16_t>(bytes[offset + 7]) << 8);
     offset += GESTURE_CONFIG_RULE_SIZE;
 
+    if (migrateLegacy && rule.fingers > MAX_FINGERS && rule.fingers <= 5) continue;
     if (!isValidGestureRule(rule)) return false;
-    for (uint8_t previous = 0; previous < i; previous++) {
+    for (uint8_t previous = 0; previous < candidate.ruleCount; previous++) {
       const GestureRule& other = candidate.rules[previous];
       const bool sameGesture =
           rule.fingers == other.fingers &&
@@ -510,28 +512,11 @@ static bool decodeGestureConfiguration(
         return false;
       }
     }
+    candidate.rules[candidate.ruleCount++] = rule;
   }
 
   config = candidate;
   return true;
-}
-
-static void addDefaultRule(
-    uint8_t fingers,
-    GestureDirection direction,
-    uint8_t modifiers,
-    uint8_t keyCode) {
-  GestureRule& rule =
-      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
-  rule = {
-    fingers,
-    GestureType::Swipe,
-    direction,
-    GestureAction::KeyboardShortcut,
-    modifiers,
-    keyCode,
-    0
-  };
 }
 
 static void initializeDefaultGestureConfig() {
@@ -584,78 +569,6 @@ static void initializeDefaultGestureConfig() {
     0x01,
     0x2E,
     0
-  };
-  addDefaultRule(3, GestureDirection::Up, 0x08, 0x2B);
-  addDefaultRule(3, GestureDirection::Down, 0x08, 0x07);
-  addDefaultRule(3, GestureDirection::Left, 0x09, 0x50);
-  addDefaultRule(3, GestureDirection::Right, 0x09, 0x4F);
-
-  GestureRule& threeFingerTap =
-      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
-  threeFingerTap = {
-    3,
-    GestureType::Tap,
-    GestureDirection::None,
-    GestureAction::KeyboardShortcut,
-    0,
-    0x46,
-    0
-  };
-
-  GestureRule& fourFingerUp =
-      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
-  fourFingerUp = {
-    4,
-    GestureType::Swipe,
-    GestureDirection::Up,
-    GestureAction::ConsumerControl,
-    0,
-    0,
-    0x00E9
-  };
-  GestureRule& fourFingerDown =
-      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
-  fourFingerDown = {
-    4,
-    GestureType::Swipe,
-    GestureDirection::Down,
-    GestureAction::ConsumerControl,
-    0,
-    0,
-    0x00EA
-  };
-  GestureRule& fourFingerLeft =
-      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
-  fourFingerLeft = {
-    4,
-    GestureType::Swipe,
-    GestureDirection::Left,
-    GestureAction::ConsumerControl,
-    0,
-    0,
-    0x00B6
-  };
-  GestureRule& fourFingerRightRule =
-      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
-  fourFingerRightRule = {
-    4,
-    GestureType::Swipe,
-    GestureDirection::Right,
-    GestureAction::ConsumerControl,
-    0,
-    0,
-    0x00B5
-  };
-  GestureRule& fourFingerTap =
-      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
-  fourFingerTap = {
-    4,
-    GestureType::Tap,
-    GestureDirection::None,
-    GestureAction::ConsumerControl,
-    0,
-    0,
-    0x00CD
   };
 }
 
@@ -746,11 +659,12 @@ static bool loadTrackpadConfiguration() {
               std::string(
                   reinterpret_cast<const char*>(encoded.data()),
                   encodedSize),
-              loaded)) {
+              loaded, true)) {
         portENTER_CRITICAL(&gestureConfigMux);
         activeGestureConfig = loaded;
         portEXIT_CRITICAL(&gestureConfigMux);
         gesturePreferences.end();
+        if (encoded[10] != loaded.ruleCount) saveTrackpadConfiguration();
         Serial.printf(
             "[SETTINGS] Loaded %u saved gesture mappings\n",
             static_cast<unsigned>(loaded.ruleCount)
