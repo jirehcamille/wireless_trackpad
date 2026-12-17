@@ -1,6 +1,5 @@
 import type {
   GestureAction,
-  GestureMapping,
   GestureProfile,
 } from '../types/gestures'
 import type { TrackpadSettings } from '../types/device'
@@ -12,22 +11,6 @@ function keyboard(
   keyCode: number
 ): GestureAction {
   return { kind: 'keyboard', modifiers, keyCode }
-}
-
-function mapping(
-  id: string,
-  fingers: 1 | 2 | 3 | 4 | 5,
-  direction: 'up' | 'down' | 'left' | 'right',
-  action: GestureAction
-): GestureMapping {
-  return {
-    id,
-    enabled: true,
-    fingers,
-    type: 'swipe',
-    direction,
-    action,
-  }
 }
 
 export function createDefaultGestureProfile(
@@ -68,18 +51,8 @@ export function createDefaultGestureProfile(
         direction: null,
         action: { kind: 'trackpad', operation: 'right-click' },
       },
-      mapping('default-3-up', 3, 'up', keyboard(0x08, 0x2b)),
-      mapping('default-3-down', 3, 'down', keyboard(0x08, 0x07)),
-      mapping('default-3-left', 3, 'left', keyboard(0x09, 0x50)),
-      mapping('default-3-right', 3, 'right', keyboard(0x09, 0x4f)),
       { id: 'default-2-pinch-in', enabled: true, fingers: 2, type: 'pinch-in', direction: null, action: keyboard(0x01, 0x2d) },
       { id: 'default-2-pinch-out', enabled: true, fingers: 2, type: 'pinch-out', direction: null, action: keyboard(0x01, 0x2e) },
-      { id: 'default-3-tap', enabled: true, fingers: 3, type: 'tap', direction: null, action: keyboard(0, 0x46) },
-      mapping('default-4-up', 4, 'up', { kind: 'consumer', usageCode: 233 }),
-      mapping('default-4-down', 4, 'down', { kind: 'consumer', usageCode: 234 }),
-      mapping('default-4-left', 4, 'left', { kind: 'consumer', usageCode: 182 }),
-      mapping('default-4-right', 4, 'right', { kind: 'consumer', usageCode: 181 }),
-      { id: 'default-4-tap', enabled: true, fingers: 4, type: 'tap', direction: null, action: { kind: 'consumer', usageCode: 205 } },
     ],
   }
 }
@@ -188,34 +161,6 @@ function migrateLegacySettings(
 ): TrackpadSettings {
   const settings = defaultSettings()
   const profile = settings.gestureProfiles[0]
-  const oldThreeFingerGesture = parsed.threeFingerGesture
-  const threeFingerUp = profile.mappings.find(
-    (item) => item.fingers === 3 && item.direction === 'up'
-  )
-  if (threeFingerUp) {
-    if (oldThreeFingerGesture === 'Switch apps') {
-      threeFingerUp.action = keyboard(0x04, 0x2b)
-    } else if (oldThreeFingerGesture === 'Nothing') {
-      threeFingerUp.enabled = false
-    }
-  }
-
-  const oldFourFingerGesture = parsed.fourFingerGesture
-  const fourFingerMappings = profile.mappings.filter(
-    (item) => item.fingers === 4
-  )
-  if (oldFourFingerGesture === 'Nothing') {
-    fourFingerMappings.forEach((item) => {
-      item.enabled = false
-    })
-  } else if (oldFourFingerGesture === 'Task View') {
-    fourFingerMappings.forEach((item) => {
-      item.enabled = false
-    })
-    const up = fourFingerMappings.find((item) => item.direction === 'up')
-    if (up) { up.enabled = true; up.action = keyboard(0x08, 0x2b) }
-  }
-
   if (typeof parsed.pointerSpeed === 'number') {
     settings.pointerSpeed = Math.min(10, Math.max(1, parsed.pointerSpeed))
   }
@@ -255,7 +200,7 @@ export function loadSettings(): TrackpadSettings {
         typeof parsed.pointerSpeed === 'number'
           ? Math.min(10, Math.max(1, parsed.pointerSpeed))
           : DEFAULT_SETTINGS.pointerSpeed,
-      gestureProfiles: profiles,
+      gestureProfiles: profiles.map(profile => ({ ...profile, mappings: profile.mappings.filter(mapping => mapping.fingers <= 2) })),
       activeGestureProfileId: activeProfileExists
         ? parsed.activeGestureProfileId
         : profiles[0].id,
