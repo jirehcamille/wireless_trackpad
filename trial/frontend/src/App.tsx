@@ -1,12 +1,18 @@
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 
 import {
   DEFAULT_SETTINGS,
+  createDefaultGestureProfile,
   loadSettings,
   saveSettings,
 } from './services/settings'
+import {
+  describeGestureAction,
+  encodeGestureConfiguration,
+  GESTURE_TYPE_LABELS,
+} from './services/gestureProtocol'
 
 import {
   pointerSpeedLevelToSensitivity,
@@ -24,8 +30,11 @@ import {
   reconnectAfterUnexpectedDisconnect,
   reconnectDevice,
   subscribeToDeviceUpdates,
+  updateDeviceGestureConfiguration,
   updateDeviceSensitivity,
 } from './services/deviceManager'
+
+import { GestureSettings } from './components/GestureSettings'
 
 import type { TrackpadDisconnectReason } from './services/deviceManager'
 
@@ -34,7 +43,9 @@ import type {
   TrackpadDevice,
 } from './types/device'
 
-type Page = 'Dashboard' | 'General Settings'
+import type { GestureProfile } from './types/gestures'
+
+type Page = 'Dashboard' | 'General Settings' | 'Gestures'
 type ConnectionAction =
   | 'connecting'
   | 'reconnecting'
@@ -50,6 +61,7 @@ function App() {
   const wasConnectedRef = useRef(false)
   const automaticReconnectAttemptedRef = useRef(false)
   const automaticReconnectPendingRef = useRef(false)
+  const syncedGestureConfigurationRef = useRef('')
 
   const [device, setDevice] = useState<TrackpadDevice | null>(null)
   const [connectionAction, setConnectionAction] =
@@ -303,12 +315,81 @@ function App() {
     })
   }
 
+  function updateActiveGestureProfile(
+    update: (profile: GestureProfile) => GestureProfile
+  ) {
+    setSettings((previous) => ({
+      ...previous,
+      gestureProfiles: previous.gestureProfiles.map((profile) =>
+        profile.id === previous.activeGestureProfileId
+          ? update(profile)
+          : profile
+      ),
+    }))
+  }
+
+  function selectGestureProfile(id: string) {
+    setSettings((previous) => ({
+      ...previous,
+      activeGestureProfileId: id,
+    }))
+  }
+
+  function addGestureProfile() {
+    setSettings((previous) => {
+      const current = previous.gestureProfiles.find(
+        (profile) => profile.id === previous.activeGestureProfileId
+      )
+      const id = `profile-${Date.now()}`
+      const next: GestureProfile = current
+        ? {
+            ...current,
+            id,
+            name: `${current.name} copy`,
+            categories: { ...current.categories },
+            mappings: current.mappings.map((mapping) => ({
+              ...mapping,
+              action: { ...mapping.action },
+            })),
+          }
+        : createDefaultGestureProfile(id, 'Custom profile')
+      return {
+        ...previous,
+        gestureProfiles: [...previous.gestureProfiles, next],
+        activeGestureProfileId: id,
+      }
+    })
+  }
+
+  function deleteGestureProfile() {
+    setSettings((previous) => {
+      if (previous.gestureProfiles.length < 2) return previous
+      const remaining = previous.gestureProfiles.filter(
+        (profile) => profile.id !== previous.activeGestureProfileId
+      )
+      return {
+        ...previous,
+        gestureProfiles: remaining,
+        activeGestureProfileId: remaining[0].id,
+      }
+    })
+  }
+
+  function restoreActiveGestureDefaults() {
+    updateActiveGestureProfile((profile) =>
+      createDefaultGestureProfile(profile.id, profile.name)
+    )
+  }
+
   function restoreDefaults() {
     if (DEFAULT_SETTINGS.pointerSpeed !== pointerSpeedRef.current) {
       handlePointerSpeedChange(DEFAULT_SETTINGS.pointerSpeed)
     }
 
-    setSettings({ ...DEFAULT_SETTINGS })
+    setSettings({
+      ...DEFAULT_SETTINGS,
+      gestureProfiles: [createDefaultGestureProfile()],
+    })
   }
 
   function handleSurfaceMove(
@@ -334,6 +415,83 @@ function App() {
     device?.connectionStatus === 'connected' && isDeviceConnected()
       ? device
       : null
+  const activeGestureProfile =
+    settings.gestureProfiles.find(
+      (profile) => profile.id === settings.activeGestureProfileId
+    ) ??
+    settings.gestureProfiles[0] ??
+    DEFAULT_SETTINGS.gestureProfiles[0]
+  const primaryGesture = activeGestureProfile.mappings.find(
+    (mapping) => mapping.enabled
+  )
+  const encodedGestureConfiguration = useMemo(
+    () =>
+      activeGestureProfile
+        ? encodeGestureConfiguration(activeGestureProfile)
+        : null,
+    [activeGestureProfile]
+  )
+  const gestureConfigurationFingerprint = encodedGestureConfiguration
+    ? Array.from(encodedGestureConfiguration).join(',')
+    : ''
+  const connectedDeviceId = connectedDevice?.id
+  const connectedDeviceName = connectedDevice?.name ?? 'Unknown Trackpad'
+  const gestureConfigurationSupported =
+    connectedDevice?.gestureConfigurationSupported ?? false
+
+  useEffect(() => {
+    if (!connectedDeviceId || !encodedGestureConfiguration) {
+      syncedGestureConfigurationRef.current = ''
+      return
+    }
+
+    if (!gestureConfigurationSupported) return
+
+    const configurationKey =
+      `${connectedDeviceId}:${gestureConfigurationFingerprint}`
+    if (syncedGestureConfigurationRef.current === configurationKey) return
+
+    let active = true
+    const timeoutId = setTimeout(() => {
+      void updateDeviceGestureConfiguration(encodedGestureConfiguration)
+        .then((result) => {
+          if (!active) return
+          if (result.status === 'unsupported') {
+            setConnectionDiagnostic(
+              'This firmware does not expose configurable gestures.'
+            )
+            return
+          }
+          syncedGestureConfigurationRef.current = configurationKey
+          setConnectionDiagnostic('')
+        })
+        .catch((error: unknown) => {
+          if (!active || !isDeviceConnected()) return
+          logBluetoothDiagnosticError(
+            'Gesture configuration sync failed',
+            error,
+            { deviceName: connectedDeviceName }
+          )
+          setConnectionError(
+            `Unable to sync gesture settings: ${
+              error instanceof Error ? error.message : 'Unknown GATT error.'
+            }`
+          )
+        })
+    }, 350)
+
+    return () => {
+      active = false
+      clearTimeout(timeoutId)
+    }
+  }, [
+    connectedDeviceId,
+    connectedDeviceName,
+    gestureConfigurationSupported,
+    encodedGestureConfiguration,
+    gestureConfigurationFingerprint,
+  ])
+
   const chromeGattStatus = connectedDevice
     ? 'Connected'
     : connectionAction === 'reconnecting'
@@ -400,6 +558,16 @@ function App() {
             <span className="nav-icon">☷</span>
             General Settings
           </button>
+
+          <button
+            className={`nav-item ${
+              activePage === 'Gestures' ? 'active' : ''
+            }`}
+            onClick={() => setActivePage('Gestures')}
+          >
+            <span className="nav-icon">⌁</span>
+            Gestures
+          </button>
         </nav>
 
         <div className="sidebar-device">
@@ -430,7 +598,9 @@ function App() {
             <p>
               {activePage === 'Dashboard'
                 ? 'Hardware telemetry, live surface preview, and active configuration.'
-                : 'Configure pointer behavior, multi-touch gestures, and device preferences.'}
+                : activePage === 'Gestures'
+                  ? 'Customize multi-touch gestures, actions, and hardware-aware profiles.'
+                  : 'Configure pointer behavior and device preferences.'}
             </p>
           </div>
 
@@ -588,9 +758,9 @@ function App() {
 
                   <button
                     className="text-button"
-                    onClick={() => setActivePage('General Settings')}
+                    onClick={() => setActivePage('Gestures')}
                   >
-                    Edit in Settings →
+                    Edit Gestures →
                   </button>
                 </div>
 
@@ -605,28 +775,34 @@ function App() {
                   <div className="configuration-row">
                     <span>Tap to Click</span>
                     <span className="value-tag">
-                      {settings.tapToClick ? 'Enabled' : 'Disabled'}
+                      {activeGestureProfile.tapToClick
+                        ? 'Enabled'
+                        : 'Disabled'}
                     </span>
                   </div>
 
                   <div className="configuration-row">
                     <span>Natural Scrolling</span>
                     <span className="value-tag">
-                      {settings.naturalScrolling ? 'Enabled' : 'Disabled'}
+                      {activeGestureProfile.naturalScrolling
+                        ? 'Enabled'
+                        : 'Disabled'}
                     </span>
                   </div>
 
                   <div className="configuration-row">
-                    <span>3-Finger Gesture</span>
+                    <span>Gesture Profile</span>
                     <span className="value-tag">
-                      {settings.threeFingerGesture}
+                      {activeGestureProfile.name}
                     </span>
                   </div>
 
                   <div className="configuration-row">
-                    <span>4-Finger Gesture</span>
+                    <span>First Active Gesture</span>
                     <span className="value-tag">
-                      {settings.fourFingerGesture}
+                      {primaryGesture
+                        ? `${primaryGesture.fingers}F ${GESTURE_TYPE_LABELS[primaryGesture.type]} · ${describeGestureAction(primaryGesture.action)}`
+                        : 'None'}
                     </span>
                   </div>
                 </div>
@@ -689,10 +865,10 @@ function App() {
                 <label className="switch">
                   <input
                     type="checkbox"
-                    checked={settings.tapToClick}
+                    checked={activeGestureProfile.tapToClick}
                     onChange={(event) =>
-                      setSettings((prev) => ({
-                        ...prev,
+                      updateActiveGestureProfile((profile) => ({
+                        ...profile,
                         tapToClick: event.target.checked,
                       }))
                     }
@@ -710,68 +886,16 @@ function App() {
                 <label className="switch">
                   <input
                     type="checkbox"
-                    checked={settings.naturalScrolling}
+                    checked={activeGestureProfile.naturalScrolling}
                     onChange={(event) =>
-                      setSettings((prev) => ({
-                        ...prev,
+                      updateActiveGestureProfile((profile) => ({
+                        ...profile,
                         naturalScrolling: event.target.checked,
                       }))
                     }
                   />
                   <span className="switch-slider" />
                 </label>
-              </div>
-            </section>
-
-            <section className="panel settings-panel">
-              <div className="panel-heading">
-                <h2>♧ &nbsp; Multi-Touch Gestures</h2>
-              </div>
-
-              <p className="panel-description">
-                Configure three and four-finger system actions.
-              </p>
-
-              <div className="gesture-control">
-                <label htmlFor="three-finger">
-                  Three-Finger Gesture
-                </label>
-
-                <select
-                  id="three-finger"
-                  value={settings.threeFingerGesture}
-                  onChange={(event) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      threeFingerGesture: event.target.value,
-                    }))
-                  }
-                >
-                  <option>Task View</option>
-                  <option>Switch apps</option>
-                  <option>Nothing</option>
-                </select>
-              </div>
-
-              <div className="gesture-control">
-                <label htmlFor="four-finger">
-                  Four-Finger Gesture
-                </label>
-
-                <select
-                  id="four-finger"
-                  value={settings.fourFingerGesture}
-                  onChange={(event) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      fourFingerGesture: event.target.value,
-                    }))
-                  }
-                >
-                  <option>Switch desktops</option>
-                  <option>Task View</option>
-                  <option>Nothing</option>
-                </select>
               </div>
             </section>
 
@@ -826,9 +950,32 @@ function App() {
           </div>
         )}
 
+        {activePage === 'Gestures' && (
+          <GestureSettings
+            profiles={settings.gestureProfiles}
+            profile={activeGestureProfile}
+            capabilities={connectedDevice?.gestureCapabilities ?? null}
+            capabilitiesError={
+              connectedDevice?.gestureCapabilitiesError ?? null
+            }
+            connected={connectedDevice !== null}
+            configurationSupported={
+              connectedDevice?.gestureConfigurationSupported ?? false
+            }
+            onSelectProfile={selectGestureProfile}
+            onProfileChange={(nextProfile) =>
+              updateActiveGestureProfile(() => nextProfile)
+            }
+            onAddProfile={addGestureProfile}
+            onDeleteProfile={deleteGestureProfile}
+            onRestoreDefaults={restoreActiveGestureDefaults}
+          />
+        )}
+
         <footer className="app-footer">
-          Pointer sensitivity syncs over the companion GATT connection when
-          connected; other settings remain local. Build 0.1.0
+          Gesture profiles and pointer sensitivity are saved in this browser.
+          Gesture profiles sync over the companion GATT connection when
+          supported firmware is connected. Build 0.1.0
         </footer>
       </main>
     </div>

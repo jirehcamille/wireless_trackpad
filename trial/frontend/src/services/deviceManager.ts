@@ -11,10 +11,13 @@ import {
   parseBatteryLevel,
   reconnectToTrackpad,
   validateSensitivity,
+  writeGestureConfiguration,
   writeSensitivity,
 } from './bluetooth'
 
 import type { TrackpadGattSession } from './bluetooth'
+import type { GestureConfigWriteResult } from '../types/gestures'
+import { decodeGestureCapabilities } from './gestureProtocol'
 
 export type TrackpadDisconnectReason = 'intentional' | 'unexpected'
 export type TrackpadReconnectResult =
@@ -40,6 +43,7 @@ let currentDevice: TrackpadDevice | null = null
 let rememberedDevice: BluetoothDevice | null = null
 let removeDisconnectListener: (() => void) | null = null
 let removeBatteryListener: (() => void) | null = null
+let removeGestureCapabilitiesListener: (() => void) | null = null
 let connectPromise: Promise<TrackpadDevice | null> | null = null
 let reconnectPromise: Promise<TrackpadReconnectResult> | null = null
 let unexpectedReconnectPromise: Promise<TrackpadReconnectResult> | null = null
@@ -48,6 +52,7 @@ let pendingSensitivityWrite: SensitivityWriteRequest | null = null
 let inFlightSensitivityWrite: SensitivityWriteRequest | null = null
 let sensitivityWriteRunner: Promise<void> | null = null
 let sessionCleanupPromise: Promise<void> | null = null
+let gestureConfigurationWritePromise: Promise<void> = Promise.resolve()
 
 const deviceListeners = new Set<DeviceUpdateListener>()
 
@@ -102,6 +107,8 @@ function clearConnection(
   removeDisconnectListener = null
   removeBatteryListener?.()
   removeBatteryListener = null
+  removeGestureCapabilitiesListener?.()
+  removeGestureCapabilitiesListener = null
   connectedSession = null
   publishDevice(null, disconnectReason)
 }
@@ -111,6 +118,11 @@ async function waitForSensitivityWrites(): Promise<void> {
   if (!pendingWrites) return
 
   logBluetoothDiagnostic('Waiting for previous sensitivity write to finish')
+  await pendingWrites
+}
+
+async function waitForGestureConfigurationWrites(): Promise<void> {
+  const pendingWrites = gestureConfigurationWritePromise
   await pendingWrites
 }
 
@@ -232,6 +244,10 @@ function createTrackpadDevice(
     sensitivity: session.sensitivity,
     battery: { ...session.battery },
     batteryError: session.batteryError,
+    gestureCapabilities: session.gestureCapabilities,
+    gestureCapabilitiesError: null,
+    gestureConfigurationSupported:
+      session.gestureConfigurationCharacteristic !== null,
   }
 }
 
@@ -241,6 +257,7 @@ async function connectAndRead(
 ): Promise<TrackpadDevice> {
   await waitForSessionCleanup()
   await waitForSensitivityWrites()
+  await waitForGestureConfigurationWrites()
   logBluetoothDiagnostic('Manager connection setup started', {
     connectionType: device ? 'authorized reconnect' : 'manual discovery',
     deviceName: device?.name,
@@ -285,12 +302,6 @@ async function connectAndRead(
       clearConnection(session, 'unexpected')
     }
   )
-  publishDevice(createTrackpadDevice(session))
-  logBluetoothDiagnostic('Manager accepted GATT session', {
-    deviceName: session.device.name ?? 'Unknown Trackpad',
-    gattConnected: isTrackpadConnected(session.device),
-  })
-
   const batteryCharacteristic = session.batteryCharacteristic
   if (batteryCharacteristic) {
     const handleBatteryChange = () => {
@@ -373,6 +384,92 @@ async function connectAndRead(
         })
       }
     }
+  }
+
+  const capabilitiesCharacteristic =
+    session.gestureCapabilitiesCharacteristic
+  if (capabilitiesCharacteristic) {
+    const handleCapabilitiesChange = () => {
+      if (connectedSession !== session) return
+      const current = currentDevice
+      if (!current) return
+
+      const value = capabilitiesCharacteristic.value
+      if (!value) {
+        publishDevice({
+          ...current,
+          gestureCapabilitiesError:
+            'Gesture capability notification contained no value.',
+        })
+        return
+      }
+
+      try {
+        publishDevice({
+          ...current,
+          gestureCapabilities: decodeGestureCapabilities(value),
+          gestureCapabilitiesError: null,
+        })
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Unable to parse gesture capabilities.'
+        logBluetoothDiagnosticError(
+          'Gesture capability notification was invalid',
+          error,
+          { deviceName: session.device.name ?? 'Unknown Trackpad' }
+        )
+        publishDevice({
+          ...current,
+          gestureCapabilitiesError: message,
+        })
+      }
+    }
+
+    capabilitiesCharacteristic.addEventListener(
+      'characteristicvaluechanged',
+      handleCapabilitiesChange
+    )
+    removeGestureCapabilitiesListener = () => {
+      capabilitiesCharacteristic.removeEventListener(
+        'characteristicvaluechanged',
+        handleCapabilitiesChange
+      )
+    }
+
+    try {
+      await capabilitiesCharacteristic.startNotifications()
+    } catch (error) {
+      if (signal.aborted) {
+        throw new DOMException(
+          'The Bluetooth connection attempt was cancelled.',
+          'AbortError'
+        )
+      }
+      logBluetoothDiagnosticError(
+        'Gesture capability notifications unavailable; preserving GATT session',
+        error,
+        { deviceName: session.device.name ?? 'Unknown Trackpad' }
+      )
+      if (connectedSession === session && currentDevice) {
+        publishDevice({
+          ...currentDevice,
+          gestureCapabilitiesError:
+            `Live gesture hardware updates unavailable: ${
+              error instanceof Error ? error.message : 'Unknown GATT error.'
+            }`,
+        })
+      }
+    }
+  }
+
+  if (connectedSession === session && !currentDevice) {
+    publishDevice(createTrackpadDevice(session))
+    logBluetoothDiagnostic('Manager accepted GATT session', {
+      deviceName: session.device.name ?? 'Unknown Trackpad',
+      gattConnected: isTrackpadConnected(session.device),
+    })
   }
 
   if (
@@ -603,8 +700,9 @@ export async function disconnectDevice(): Promise<void> {
 
   clearConnection(session, 'intentional')
   const cleanup = (async () => {
-    await disconnectTrackpad(session.device)
     await waitForSensitivityWrites()
+    await waitForGestureConfigurationWrites()
+    await disconnectTrackpad(session.device)
   })()
   sessionCleanupPromise = cleanup
 
@@ -677,4 +775,53 @@ export function updateDeviceSensitivity(
   }
 
   return enqueueSensitivityWrite(session, normalizedSensitivity).promise
+}
+
+export function updateDeviceGestureConfiguration(
+  encodedConfiguration: Uint8Array
+): Promise<GestureConfigWriteResult> {
+  const session = connectedSession
+  if (!session || !isTrackpadConnected(session.device)) {
+    return Promise.reject(
+      new Error('Connect to the trackpad before syncing gesture settings.')
+    )
+  }
+  if (!session.gestureConfigurationCharacteristic) {
+    return Promise.resolve({ status: 'unsupported' })
+  }
+
+  const characteristic = session.gestureConfigurationCharacteristic
+  const configurationCopy = encodedConfiguration.slice()
+  const write = gestureConfigurationWritePromise.then(async () => {
+    if (
+      connectedSession !== session ||
+      !isTrackpadConnected(session.device)
+    ) {
+      throw new Error(
+        'The trackpad disconnected before gesture settings were synced.'
+      )
+    }
+    const generation = await writeGestureConfiguration(
+      characteristic,
+      configurationCopy
+    )
+    if (
+      connectedSession === session &&
+      currentDevice?.gestureCapabilities
+    ) {
+      publishDevice({
+        ...currentDevice,
+        gestureCapabilities: {
+          ...currentDevice.gestureCapabilities,
+          configurationGeneration: generation,
+        },
+      })
+    }
+    return { status: 'written' as const, generation }
+  })
+  gestureConfigurationWritePromise = write.then(
+    () => undefined,
+    () => undefined
+  )
+  return write
 }

@@ -25,19 +25,101 @@ static volatile float SENSITIVITY = 1.4f;
 static constexpr float ACCEL = 0.04f;
 static constexpr float ACCEL_MAX_SPD = 25.0f;
 static constexpr float SCROLL_SENS = 0.25f;
-static constexpr bool NATURAL_SCROLL = true;
 static constexpr bool HORIZ_SCROLL = true;
 
-static constexpr int MAX_FINGERS = 2;
+static constexpr int MAX_FINGERS = 5;
 static constexpr int TRAIL_PER_FING = 12;
 static constexpr int MAX_TRAIL = MAX_FINGERS * TRAIL_PER_FING;
 static constexpr int TRAIL_STEP_MS = 16;
 
 static constexpr int TAP_MAX_MS = 250;
-static constexpr int TWO_FINGER_TAP_MAX_MS = 300;
 static constexpr int TAP_MAX_MOVE = 14;
 static constexpr int DOUBLE_TAP_MS = 350;
 static constexpr int SETTLE_MS = 45;
+static constexpr uint8_t MAX_GESTURE_RULES = 32;
+static constexpr uint8_t GESTURE_CONFIG_VERSION = 1;
+static constexpr uint8_t GESTURE_CONFIG_HEADER_SIZE = 11;
+static constexpr uint8_t GESTURE_CONFIG_RULE_SIZE = 8;
+static constexpr uint8_t GESTURE_CONFIG_CRC_SIZE = 2;
+static constexpr uint8_t GESTURE_DRIVER_MAX_POINTS = 5;
+static constexpr uint8_t GESTURE_FLAGS_ALL = 0xFF;
+
+enum GestureFlag : uint8_t {
+  GestureEnabled = 1 << 0,
+  ScrollingEnabled = 1 << 1,
+  NaturalScrolling = 1 << 2,
+  TapToClickEnabled = 1 << 3,
+  SwipesEnabled = 1 << 4,
+  TapsEnabled = 1 << 5,
+  HoldsEnabled = 1 << 6,
+  PinchesEnabled = 1 << 7,
+};
+
+enum class GestureType : uint8_t {
+  Swipe = 1,
+  Tap = 2,
+  DoubleTap = 3,
+  LongPress = 4,
+  Hold = 5,
+  Release = 6,
+  PinchIn = 7,
+  PinchOut = 8,
+};
+
+enum class GestureDirection : uint8_t {
+  None = 0,
+  Up = 1,
+  Down = 2,
+  Left = 3,
+  Right = 4,
+};
+
+enum class GestureAction : uint8_t {
+  Disabled = 0,
+  KeyboardShortcut = 1,
+  ConsumerControl = 2,
+  ToggleScrolling = 3,
+  SensitivityUp = 4,
+  SensitivityDown = 5,
+  ToggleGestures = 6,
+  ToggleNaturalScrolling = 7,
+  ToggleTapToClick = 8,
+  SetSensitivity = 9,
+};
+
+struct GestureRule {
+  uint8_t fingers;
+  GestureType type;
+  GestureDirection direction;
+  GestureAction action;
+  uint8_t modifiers;
+  uint8_t keyCode;
+  uint16_t parameter;
+};
+
+struct GestureConfiguration {
+  uint8_t flags;
+  uint8_t swipeThreshold;
+  uint8_t pinchThreshold;
+  uint16_t holdDurationMs;
+  uint16_t doubleTapWindowMs;
+  uint8_t ruleCount;
+  GestureRule rules[MAX_GESTURE_RULES];
+};
+
+struct GestureTracker {
+  bool active;
+  bool invalid;
+  bool triggered;
+  bool holdFired;
+  uint8_t fingers;
+  uint8_t ids[MAX_FINGERS];
+  int16_t startX[MAX_FINGERS];
+  int16_t startY[MAX_FINGERS];
+  float maximumMove;
+  float startDistance;
+  uint32_t startedAt;
+};
 
 // ------------------------------ State ------------------------------------
 struct TrailPoint {
@@ -66,6 +148,20 @@ static uint32_t lastTapMs = 0;
 static bool dragging = false;
 
 static const char* modeText = "Ready";
+
+static GestureConfiguration activeGestureConfig = {};
+static portMUX_TYPE gestureConfigMux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t observedFingerMask = 0;
+static uint8_t gestureConfigGeneration = 0;
+static bool gestureCapabilitiesDirty = true;
+static bool gestureConfigChanged = false;
+static GestureTracker gestureTracker = {};
+static uint32_t lastGestureMs = 0;
+static bool pendingMultiTap = false;
+static uint8_t pendingMultiTapFingers = 0;
+static uint32_t pendingMultiTapMs = 0;
+static NimBLECharacteristic* gestureConfigurationCharacteristic = nullptr;
+static NimBLECharacteristic* gestureCapabilitiesCharacteristic = nullptr;
 
 // ------------------------- Physical Buttons ------------------------------
 
@@ -252,6 +348,274 @@ public:
 
 static SensitivityCallback sensitivityCallback;
 
+// --------------------- Gesture configuration protocol --------------------
+
+static GestureConfiguration snapshotGestureConfig() {
+  GestureConfiguration config;
+  portENTER_CRITICAL(&gestureConfigMux);
+  config = activeGestureConfig;
+  portEXIT_CRITICAL(&gestureConfigMux);
+  return config;
+}
+
+static uint16_t gestureCrc16(const uint8_t* data, size_t length) {
+  uint16_t crc = 0xFFFF;
+  for (size_t i = 0; i < length; i++) {
+    crc ^= static_cast<uint16_t>(data[i]) << 8;
+    for (uint8_t bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x8000)
+          ? static_cast<uint16_t>((crc << 1) ^ 0x1021)
+          : static_cast<uint16_t>(crc << 1);
+    }
+  }
+  return crc;
+}
+
+static bool isValidGestureRule(const GestureRule& rule) {
+  const uint8_t type = static_cast<uint8_t>(rule.type);
+  const uint8_t direction = static_cast<uint8_t>(rule.direction);
+  const uint8_t action = static_cast<uint8_t>(rule.action);
+
+  if (rule.fingers < 2 || rule.fingers > MAX_FINGERS ||
+      type < static_cast<uint8_t>(GestureType::Swipe) ||
+      type > static_cast<uint8_t>(GestureType::PinchOut) ||
+      action > static_cast<uint8_t>(GestureAction::SetSensitivity)) {
+    return false;
+  }
+
+  if (rule.type == GestureType::Swipe) {
+    if (direction < static_cast<uint8_t>(GestureDirection::Up) ||
+        direction > static_cast<uint8_t>(GestureDirection::Right)) {
+      return false;
+    }
+  } else if (rule.direction != GestureDirection::None) {
+    return false;
+  }
+
+  if (rule.action == GestureAction::KeyboardShortcut) {
+    return (rule.modifiers & 0xE0) == 0 &&
+           rule.keyCode <= 0x65 &&
+           (rule.keyCode != 0 || rule.modifiers != 0) &&
+           rule.parameter == 0;
+  }
+
+  if (rule.action == GestureAction::ConsumerControl) {
+    return rule.modifiers == 0 && rule.keyCode == 0 &&
+           rule.parameter > 0 && rule.parameter <= 0x03FF;
+  }
+
+  if (rule.action == GestureAction::SetSensitivity) {
+    return rule.modifiers == 0 && rule.keyCode == 0 &&
+           rule.parameter >= 500 && rule.parameter <= 3000;
+  }
+
+  return rule.modifiers == 0 && rule.keyCode == 0 &&
+         rule.parameter == 0;
+}
+
+static bool decodeGestureConfiguration(
+    const std::string& value,
+    GestureConfiguration& config) {
+  const size_t minimumLength =
+      GESTURE_CONFIG_HEADER_SIZE + GESTURE_CONFIG_CRC_SIZE;
+  if (value.length() < minimumLength) return false;
+
+  const uint8_t* bytes =
+      reinterpret_cast<const uint8_t*>(value.data());
+  if (bytes[0] != 'W' || bytes[1] != 'T' ||
+      bytes[2] != GESTURE_CONFIG_VERSION) {
+    return false;
+  }
+
+  const uint8_t ruleCount = bytes[10];
+  if (ruleCount > MAX_GESTURE_RULES) return false;
+
+  const size_t expectedLength =
+      minimumLength + ruleCount * GESTURE_CONFIG_RULE_SIZE;
+  if (value.length() != expectedLength) return false;
+
+  const uint16_t expectedCrc =
+      static_cast<uint16_t>(bytes[expectedLength - 2]) |
+      (static_cast<uint16_t>(bytes[expectedLength - 1]) << 8);
+  if (gestureCrc16(bytes, expectedLength - 2) != expectedCrc) {
+    return false;
+  }
+
+  GestureConfiguration candidate = {};
+  candidate.flags = bytes[3];
+  candidate.swipeThreshold = bytes[4];
+  candidate.pinchThreshold = bytes[5];
+  candidate.holdDurationMs =
+      static_cast<uint16_t>(bytes[6]) |
+      (static_cast<uint16_t>(bytes[7]) << 8);
+  candidate.doubleTapWindowMs =
+      static_cast<uint16_t>(bytes[8]) |
+      (static_cast<uint16_t>(bytes[9]) << 8);
+  candidate.ruleCount = ruleCount;
+
+  if (candidate.swipeThreshold < 20 || candidate.swipeThreshold > 180 ||
+      candidate.pinchThreshold < 8 || candidate.pinchThreshold > 120 ||
+      candidate.holdDurationMs < 200 ||
+      candidate.holdDurationMs > 2000 ||
+      candidate.doubleTapWindowMs < 200 ||
+      candidate.doubleTapWindowMs > 700) {
+    return false;
+  }
+
+  size_t offset = GESTURE_CONFIG_HEADER_SIZE;
+  for (uint8_t i = 0; i < candidate.ruleCount; i++) {
+    GestureRule& rule = candidate.rules[i];
+    rule.fingers = bytes[offset];
+    rule.type = static_cast<GestureType>(bytes[offset + 1]);
+    rule.direction = static_cast<GestureDirection>(bytes[offset + 2]);
+    rule.action = static_cast<GestureAction>(bytes[offset + 3]);
+    rule.modifiers = bytes[offset + 4];
+    rule.keyCode = bytes[offset + 5];
+    rule.parameter =
+        static_cast<uint16_t>(bytes[offset + 6]) |
+        (static_cast<uint16_t>(bytes[offset + 7]) << 8);
+    offset += GESTURE_CONFIG_RULE_SIZE;
+
+    if (!isValidGestureRule(rule)) return false;
+    for (uint8_t previous = 0; previous < i; previous++) {
+      const GestureRule& other = candidate.rules[previous];
+      const bool sameGesture =
+          rule.fingers == other.fingers &&
+          rule.type == other.type &&
+          rule.direction == other.direction;
+      const bool sameHoldTrigger =
+          rule.fingers == other.fingers &&
+          ((rule.type == GestureType::LongPress &&
+            other.type == GestureType::Hold) ||
+           (rule.type == GestureType::Hold &&
+            other.type == GestureType::LongPress));
+      if (sameGesture || sameHoldTrigger) {
+        return false;
+      }
+    }
+  }
+
+  config = candidate;
+  return true;
+}
+
+static void addDefaultRule(
+    uint8_t fingers,
+    GestureDirection direction,
+    uint8_t modifiers,
+    uint8_t keyCode) {
+  GestureRule& rule =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  rule = {
+    fingers,
+    GestureType::Swipe,
+    direction,
+    GestureAction::KeyboardShortcut,
+    modifiers,
+    keyCode,
+    0
+  };
+}
+
+static void initializeDefaultGestureConfig() {
+  activeGestureConfig = {};
+  activeGestureConfig.flags = GESTURE_FLAGS_ALL;
+  activeGestureConfig.swipeThreshold = 70;
+  activeGestureConfig.pinchThreshold = 28;
+  activeGestureConfig.holdDurationMs = 600;
+  activeGestureConfig.doubleTapWindowMs = DOUBLE_TAP_MS;
+  addDefaultRule(3, GestureDirection::Up, 0x08, 0x2B);
+  addDefaultRule(3, GestureDirection::Down, 0x08, 0x07);
+  addDefaultRule(3, GestureDirection::Left, 0x09, 0x50);
+  addDefaultRule(3, GestureDirection::Right, 0x09, 0x4F);
+}
+
+class GestureConfigurationCallback : public NimBLECharacteristicCallbacks {
+public:
+  void onRead(
+      NimBLECharacteristic* characteristic,
+      NimBLEConnInfo& connInfo
+  ) override {
+    const uint8_t response[] = {
+      GESTURE_CONFIG_VERSION,
+      0,
+      gestureConfigGeneration
+    };
+    characteristic->setValue(response, sizeof(response));
+  }
+
+  void onWrite(
+      NimBLECharacteristic* characteristic,
+      NimBLEConnInfo& connInfo
+  ) override {
+    const std::string value = characteristic->getValue();
+    GestureConfiguration candidate = {};
+    const bool valid = decodeGestureConfiguration(value, candidate);
+    uint8_t response[] = {
+      GESTURE_CONFIG_VERSION,
+      static_cast<uint8_t>(valid ? 0 : 1),
+      gestureConfigGeneration
+    };
+
+    if (valid) {
+      portENTER_CRITICAL(&gestureConfigMux);
+      activeGestureConfig = candidate;
+      gestureConfigGeneration++;
+      response[2] = gestureConfigGeneration;
+      gestureCapabilitiesDirty = true;
+      gestureConfigChanged = true;
+      portEXIT_CRITICAL(&gestureConfigMux);
+      Serial.printf(
+          "[GESTURE] Configuration accepted: %u rules, generation %u\n",
+          candidate.ruleCount,
+          gestureConfigGeneration
+      );
+    } else {
+      Serial.printf(
+          "[GESTURE] Rejected invalid configuration (%u bytes)\n",
+          static_cast<unsigned>(value.length())
+      );
+    }
+
+    characteristic->setValue(response, sizeof(response));
+  }
+};
+
+static GestureConfigurationCallback gestureConfigurationCallback;
+
+static void updateGestureCapabilities() {
+  if (!gestureCapabilitiesCharacteristic) return;
+
+  uint8_t capabilities[6];
+  portENTER_CRITICAL(&gestureConfigMux);
+  if (!gestureCapabilitiesDirty) {
+    portEXIT_CRITICAL(&gestureConfigMux);
+    return;
+  }
+  capabilities[0] = GESTURE_CONFIG_VERSION;
+  capabilities[1] = GESTURE_DRIVER_MAX_POINTS;
+  capabilities[2] = observedFingerMask;
+  capabilities[3] = 0;
+  for (uint8_t fingers = 1; fingers <= MAX_FINGERS; fingers++) {
+    if (observedFingerMask & (1 << (fingers - 1))) {
+      capabilities[3] = fingers;
+    }
+  }
+  capabilities[4] = activeGestureConfig.flags;
+  capabilities[5] = gestureConfigGeneration;
+  gestureCapabilitiesDirty = false;
+  portEXIT_CRITICAL(&gestureConfigMux);
+
+  gestureCapabilitiesCharacteristic->setValue(
+      capabilities, sizeof(capabilities)
+  );
+  if (!gestureCapabilitiesCharacteristic->notify()) {
+    Serial.println(
+        "[GESTURE] Capability notification unavailable; value remains readable"
+    );
+  }
+}
+
 // ------------------------------ Helpers ----------------------------------
 
 static uint16_t fadeColor(uint16_t c, uint8_t life) {
@@ -320,7 +684,10 @@ static void sendPointerMove(float dx, float dy) {
 static void sendScroll(float dx, float dy) {
   if (!mouse.isPaired()) return;
 
-  float sign = NATURAL_SCROLL ? 1.0f : -1.0f;
+  const GestureConfiguration config = snapshotGestureConfig();
+  if ((config.flags & ScrollingEnabled) == 0) return;
+
+  float sign = (config.flags & NaturalScrolling) ? 1.0f : -1.0f;
 
   scrollRemY += dy * SCROLL_SENS * sign;
 
@@ -388,37 +755,456 @@ static bool pollButton(ButtonState& btn, uint32_t now) {
 
 // -------------------------- Gesture Handling -----------------------------
 
-static void endGesture(uint32_t now) {
-  uint32_t duration = now - touchStartMs;
+static bool gestureCategoryEnabled(
+    const GestureConfiguration& config,
+    GestureType type) {
+  if ((config.flags & GestureEnabled) == 0) return false;
+  if (type == GestureType::Swipe) {
+    return (config.flags & SwipesEnabled) != 0;
+  }
+  if (type == GestureType::Tap || type == GestureType::DoubleTap) {
+    return (config.flags & TapsEnabled) != 0;
+  }
+  if (type == GestureType::LongPress ||
+      type == GestureType::Hold ||
+      type == GestureType::Release) {
+    return (config.flags & HoldsEnabled) != 0;
+  }
+  return (config.flags & PinchesEnabled) != 0;
+}
 
-  bool isSingleTap =
-    duration <= TAP_MAX_MS &&
-    totalMove <= TAP_MAX_MOVE &&
-    maxFingers == 1;
+static const GestureRule* findGestureRule(
+    const GestureConfiguration& config,
+    uint8_t fingers,
+    GestureType type,
+    GestureDirection direction = GestureDirection::None) {
+  if (!gestureCategoryEnabled(config, type)) return nullptr;
 
-  bool isTwoFingerTap =
-    duration <= TWO_FINGER_TAP_MAX_MS &&
-    totalMove <= TAP_MAX_MOVE &&
-    maxFingers == 2;
+  for (uint8_t i = 0; i < config.ruleCount; i++) {
+    const GestureRule& rule = config.rules[i];
+    if (rule.fingers == fingers &&
+        rule.type == type &&
+        rule.direction == direction &&
+        rule.action != GestureAction::Disabled) {
+      return &rule;
+    }
+  }
+  return nullptr;
+}
+
+static bool hasTwoFingerSwipeRule(
+    const GestureConfiguration& config) {
+  if ((config.flags & (GestureEnabled | SwipesEnabled)) !=
+      (GestureEnabled | SwipesEnabled)) {
+    return false;
+  }
+
+  for (uint8_t i = 0; i < config.ruleCount; i++) {
+    if (config.rules[i].fingers == 2 &&
+        config.rules[i].type == GestureType::Swipe &&
+        config.rules[i].action != GestureAction::Disabled) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void setGestureFlag(uint8_t flag, bool enabled) {
+  portENTER_CRITICAL(&gestureConfigMux);
+  if (enabled) {
+    activeGestureConfig.flags |= flag;
+  } else {
+    activeGestureConfig.flags &= static_cast<uint8_t>(~flag);
+  }
+  gestureCapabilitiesDirty = true;
+  portEXIT_CRITICAL(&gestureConfigMux);
+}
+
+static void writeSensitivityValue() {
+  NimBLECharacteristic* characteristic =
+      mouse.getSensitivityCharacteristic();
+  if (!characteristic) return;
+
+  char value[16];
+  snprintf(value, sizeof(value), "%.3f", (double)SENSITIVITY);
+  characteristic->setValue(value);
+}
+
+static void executeGestureAction(const GestureRule& rule) {
+  switch (rule.action) {
+    case GestureAction::KeyboardShortcut:
+      if (!mouse.sendKeyboardShortcut(rule.modifiers, rule.keyCode)) {
+        Serial.println("[GESTURE] Keyboard action could not be sent");
+      }
+      break;
+    case GestureAction::ConsumerControl:
+      if (!mouse.sendConsumerControl(rule.parameter)) {
+        Serial.println("[GESTURE] Media action could not be sent");
+      }
+      break;
+    case GestureAction::ToggleScrolling: {
+      const GestureConfiguration config = snapshotGestureConfig();
+      setGestureFlag(
+          ScrollingEnabled,
+          (config.flags & ScrollingEnabled) == 0
+      );
+      break;
+    }
+    case GestureAction::SensitivityUp:
+      SENSITIVITY = fminf(3.0f, SENSITIVITY + 0.1f);
+      writeSensitivityValue();
+      break;
+    case GestureAction::SensitivityDown:
+      SENSITIVITY = fmaxf(0.5f, SENSITIVITY - 0.1f);
+      writeSensitivityValue();
+      break;
+    case GestureAction::ToggleGestures: {
+      const GestureConfiguration config = snapshotGestureConfig();
+      setGestureFlag(
+          GestureEnabled,
+          (config.flags & GestureEnabled) == 0
+      );
+      break;
+    }
+    case GestureAction::ToggleNaturalScrolling: {
+      const GestureConfiguration config = snapshotGestureConfig();
+      setGestureFlag(
+          NaturalScrolling,
+          (config.flags & NaturalScrolling) == 0
+      );
+      break;
+    }
+    case GestureAction::ToggleTapToClick: {
+      const GestureConfiguration config = snapshotGestureConfig();
+      setGestureFlag(
+          TapToClickEnabled,
+          (config.flags & TapToClickEnabled) == 0
+      );
+      break;
+    }
+    case GestureAction::SetSensitivity:
+      SENSITIVITY = static_cast<float>(rule.parameter) / 1000.0f;
+      writeSensitivityValue();
+      break;
+    case GestureAction::Disabled:
+      break;
+  }
+}
+
+static bool dispatchGesture(
+    const GestureConfiguration& config,
+    uint8_t fingers,
+    GestureType type,
+    GestureDirection direction,
+    uint32_t now) {
+  const GestureRule* rule =
+      findGestureRule(config, fingers, type, direction);
+  if (!rule) return false;
+
+  if (type == GestureType::Release ||
+      lastGestureMs == 0 ||
+      now - lastGestureMs >= 500) {
+    executeGestureAction(*rule);
+    lastGestureMs = now;
+  }
+  return true;
+}
+
+static bool hasUniqueTouchIds(
+    const lgfx::touch_point_t* points,
+    int count) {
+  for (int i = 0; i < count; i++) {
+    for (int j = i + 1; j < count; j++) {
+      if (points[i].id == points[j].id) return false;
+    }
+  }
+  return true;
+}
+
+static void startGestureTracking(
+    const lgfx::touch_point_t* points,
+    uint8_t count,
+    uint32_t now) {
+  gestureTracker = {};
+  if (count < 2 || count > MAX_FINGERS ||
+      !hasUniqueTouchIds(points, count)) {
+    gestureTracker.invalid = true;
+    return;
+  }
+
+  gestureTracker.active = true;
+  gestureTracker.fingers = count;
+  gestureTracker.startedAt = now;
+  float distanceSum = 0;
+  uint8_t pairCount = 0;
+  for (uint8_t i = 0; i < count; i++) {
+    gestureTracker.ids[i] = points[i].id;
+    gestureTracker.startX[i] = points[i].x;
+    gestureTracker.startY[i] = points[i].y;
+    for (uint8_t j = 0; j < i; j++) {
+      const float dx = points[i].x - points[j].x;
+      const float dy = points[i].y - points[j].y;
+      distanceSum += sqrtf(dx * dx + dy * dy);
+      pairCount++;
+    }
+  }
+  gestureTracker.startDistance =
+      pairCount ? distanceSum / pairCount : 0;
+}
+
+static void updateObservedFingerCount(uint8_t count) {
+  if (count < 1 || count > MAX_FINGERS) return;
+  const uint8_t bit = 1 << (count - 1);
+  portENTER_CRITICAL(&gestureConfigMux);
+  if ((observedFingerMask & bit) == 0) {
+    observedFingerMask |= bit;
+    gestureCapabilitiesDirty = true;
+  }
+  portEXIT_CRITICAL(&gestureConfigMux);
+}
+
+static bool updateGestureTracking(
+    const lgfx::touch_point_t* points,
+    uint8_t count,
+    uint32_t now,
+    const GestureConfiguration& config) {
+  if (!gestureTracker.active) {
+    startGestureTracking(points, count, now);
+    return false;
+  }
+  if (gestureTracker.invalid || gestureTracker.fingers != count) {
+    gestureTracker.invalid = true;
+    return false;
+  }
+
+  int pointIndex[MAX_FINGERS];
+  float dx[MAX_FINGERS];
+  float dy[MAX_FINGERS];
+  float meanDx = 0;
+  float meanDy = 0;
+  float distanceSum = 0;
+  uint8_t pairCount = 0;
+  float maximumMove = 0;
+
+  for (uint8_t i = 0; i < count; i++) {
+    pointIndex[i] = -1;
+    for (uint8_t j = 0; j < count; j++) {
+      if (points[j].id == gestureTracker.ids[i]) {
+        pointIndex[i] = j;
+        break;
+      }
+    }
+    if (pointIndex[i] < 0) {
+      gestureTracker.invalid = true;
+      return false;
+    }
+
+    dx[i] = points[pointIndex[i]].x - gestureTracker.startX[i];
+    dy[i] = points[pointIndex[i]].y - gestureTracker.startY[i];
+    meanDx += dx[i];
+    meanDy += dy[i];
+    maximumMove = fmaxf(maximumMove, sqrtf(dx[i] * dx[i] + dy[i] * dy[i]));
+
+    for (uint8_t j = 0; j < i; j++) {
+      const int otherIndex = pointIndex[j];
+      const float pairDx =
+          points[pointIndex[i]].x - points[otherIndex].x;
+      const float pairDy =
+          points[pointIndex[i]].y - points[otherIndex].y;
+      distanceSum += sqrtf(pairDx * pairDx + pairDy * pairDy);
+      pairCount++;
+    }
+  }
+  gestureTracker.maximumMove = maximumMove;
+  meanDx /= count;
+  meanDy /= count;
+
+  if (gestureTracker.triggered) return false;
+
+  if ((config.flags & (GestureEnabled | SwipesEnabled)) ==
+      (GestureEnabled | SwipesEnabled)) {
+    const float threshold = config.swipeThreshold;
+    const float absoluteX = fabsf(meanDx);
+    const float absoluteY = fabsf(meanDy);
+    if (fmaxf(absoluteX, absoluteY) >= threshold &&
+        fabsf(absoluteX - absoluteY) >= threshold * 0.15f) {
+      const bool horizontal = absoluteX > absoluteY;
+      const float primaryMean = horizontal ? meanDx : meanDy;
+      const float directionSign = primaryMean > 0 ? 1.0f : -1.0f;
+      float minimumMove = 32767;
+      float maximumMoveInDirection = -32768;
+      float maximumCrossMove = 0;
+      bool coordinated = true;
+
+      for (uint8_t i = 0; i < count; i++) {
+        const float primary =
+            (horizontal ? dx[i] : dy[i]) * directionSign;
+        const float cross = fabsf(horizontal ? dy[i] : dx[i]);
+        if (primary < threshold * 0.55f) coordinated = false;
+        minimumMove = fminf(minimumMove, primary);
+        maximumMoveInDirection =
+            fmaxf(maximumMoveInDirection, primary);
+        maximumCrossMove = fmaxf(maximumCrossMove, cross);
+      }
+
+      if (coordinated &&
+          maximumMoveInDirection - minimumMove <= threshold &&
+          maximumCrossMove <= threshold) {
+        GestureDirection direction;
+        if (horizontal) {
+          direction = directionSign < 0
+              ? GestureDirection::Left
+              : GestureDirection::Right;
+        } else {
+          direction = directionSign < 0
+              ? GestureDirection::Up
+              : GestureDirection::Down;
+        }
+        dispatchGesture(
+            config, count, GestureType::Swipe, direction, now
+        );
+        gestureTracker.triggered = true;
+        return true;
+      }
+    }
+  }
+
+  if ((config.flags & GestureEnabled) != 0 &&
+      pairCount > 0 &&
+      gestureCategoryEnabled(config, GestureType::PinchIn)) {
+    const float distance =
+        distanceSum / pairCount - gestureTracker.startDistance;
+    if (fabsf(distance) >= config.pinchThreshold) {
+      const GestureType type = distance < 0
+          ? GestureType::PinchIn
+          : GestureType::PinchOut;
+      dispatchGesture(config, count, type, GestureDirection::None, now);
+      gestureTracker.triggered = true;
+      return true;
+    }
+  }
+
+  if (maximumMove <= TAP_MAX_MOVE &&
+      now - gestureTracker.startedAt >= config.holdDurationMs) {
+    bool fired = dispatchGesture(
+        config, count, GestureType::LongPress,
+        GestureDirection::None, now
+    );
+    fired = dispatchGesture(
+        config, count, GestureType::Hold,
+        GestureDirection::None, now
+    ) || fired;
+    const bool releaseConfigured =
+        findGestureRule(
+            config, count, GestureType::Release
+        ) != nullptr;
+    if (fired || releaseConfigured) {
+      gestureTracker.holdFired = true;
+      gestureTracker.triggered = true;
+      return true;
+    }
+  }
+
+  return false;
+}
+
+static void resolvePendingMultiTap(
+    uint32_t now,
+    const GestureConfiguration& config) {
+  if (!pendingMultiTap) return;
+  if (now - pendingMultiTapMs <= config.doubleTapWindowMs) return;
+
+  const uint8_t fingers = pendingMultiTapFingers;
+  pendingMultiTap = false;
+  if (!dispatchGesture(
+          config, fingers, GestureType::Tap,
+          GestureDirection::None, now) &&
+      fingers == 2 &&
+      (config.flags & TapToClickEnabled) != 0) {
+    rightClick();
+  }
+}
+
+static void finishGestureTracking(
+    uint32_t now,
+    const GestureConfiguration& config) {
+  if (!gestureTracker.active || gestureTracker.invalid) {
+    gestureTracker = {};
+    return;
+  }
+
+  const uint8_t fingers = gestureTracker.fingers;
+  const uint32_t duration = now - gestureTracker.startedAt;
+  const bool wasHeld = gestureTracker.holdFired;
+  const bool wasTriggered = gestureTracker.triggered;
+  const float maximumMove = gestureTracker.maximumMove;
+  gestureTracker = {};
+
+  if (wasHeld) {
+    dispatchGesture(
+        config, fingers, GestureType::Release,
+        GestureDirection::None, now
+    );
+    return;
+  }
+  if (wasTriggered ||
+      duration > 300 ||
+      maximumMove > TAP_MAX_MOVE ||
+      fingers < 2) return;
+
+  if (pendingMultiTap &&
+      pendingMultiTapFingers == fingers &&
+      now - pendingMultiTapMs <= config.doubleTapWindowMs) {
+    pendingMultiTap = false;
+    if (!dispatchGesture(
+            config, fingers, GestureType::DoubleTap,
+            GestureDirection::None, now) &&
+        fingers == 2 &&
+        (config.flags & TapToClickEnabled) != 0) {
+      rightClick();
+    }
+    return;
+  }
+
+  const bool hasDoubleTap =
+      findGestureRule(config, fingers, GestureType::DoubleTap) != nullptr;
+  if (hasDoubleTap) {
+    pendingMultiTap = true;
+    pendingMultiTapFingers = fingers;
+    pendingMultiTapMs = now;
+    return;
+  }
+
+  if (!dispatchGesture(
+          config, fingers, GestureType::Tap,
+          GestureDirection::None, now) &&
+      fingers == 2 &&
+      (config.flags & TapToClickEnabled) != 0) {
+    rightClick();
+  }
+}
+
+static void endGesture(
+    uint32_t now,
+    const GestureConfiguration& config) {
+  const uint32_t duration = now - touchStartMs;
+  const bool isSingleTap =
+      duration <= TAP_MAX_MS &&
+      totalMove <= TAP_MAX_MOVE &&
+      maxFingers == 1;
 
   if (dragging) {
     if (mouse.isPaired()) {
       mouse.setButton(MouseButton::Left, false);
     }
-
     dragging = false;
     lastTapMs = 0;
     return;
   }
 
-  if (isSingleTap) {
+  if (isSingleTap && (config.flags & TapToClickEnabled) != 0) {
     leftClick();
     lastTapMs = now;
-
-  } else if (isTwoFingerTap) {
-    rightClick();
-    lastTapMs = 0;
-
   } else {
     lastTapMs = 0;
   }
@@ -436,6 +1222,9 @@ void setup() {
 
   // START BLUETOOTH
   mouse.setLogLevel(HIDLogLevel::Normal);
+  mouse.enableKeyboard();
+  mouse.enableConsumerControl();
+  initializeDefaultGestureConfig();
   Serial.println("[BLE DIAG] BEFORE mouse.begin()");
   mouse.begin();
   Serial.println("[BLE DIAG] AFTER mouse.begin()");
@@ -458,6 +1247,10 @@ void setup() {
                 "12345678-1234-1234-1234-1234567890AD"
             )
           : nullptr;
+  gestureConfigurationCharacteristic =
+      mouse.getGestureConfigurationCharacteristic();
+  gestureCapabilitiesCharacteristic =
+      mouse.getGestureCapabilitiesCharacteristic();
 
   Serial.printf(
       "[BLE DIAG] Trackpad service %s registered=%s started=%s "
@@ -468,6 +1261,13 @@ void setup() {
       statusCharacteristic ? "yes" : "no",
       sensitivityDiagnosticCharacteristic ? "yes" : "no"
   );
+
+  if (gestureConfigurationCharacteristic) {
+    gestureConfigurationCharacteristic->setCallbacks(
+        &gestureConfigurationCallback
+    );
+  }
+  updateGestureCapabilities();
 
   // ATTACH CALLBACK TO PRE-REGISTERED CHARACTERISTIC
   NimBLECharacteristic* sensitivityCharacteristic =
@@ -518,6 +1318,30 @@ void loop() {
 
   if (n < 0) n = 0;
   if (n > MAX_FINGERS) n = MAX_FINGERS;
+
+  bool configurationChanged = false;
+  portENTER_CRITICAL(&gestureConfigMux);
+  configurationChanged = gestureConfigChanged;
+  gestureConfigChanged = false;
+  portEXIT_CRITICAL(&gestureConfigMux);
+  if (configurationChanged) {
+    gestureTracker = {};
+    pendingMultiTap = false;
+  }
+
+  const GestureConfiguration gestureConfig = snapshotGestureConfig();
+  resolvePendingMultiTap(now, gestureConfig);
+  if (n >= 2) {
+    updateObservedFingerCount(static_cast<uint8_t>(n));
+    updateGestureTracking(
+        tp, static_cast<uint8_t>(n), now, gestureConfig
+    );
+  } else if (n == 1 && gestureTracker.active) {
+    gestureTracker.invalid = true;
+  } else if (n == 0) {
+    finishGestureTracking(now, gestureConfig);
+  }
+  updateGestureCapabilities();
 
   float cx = 0, cy = 0;
 
@@ -594,7 +1418,9 @@ void loop() {
 
       } else {
         lastTapMs = 0;
-        modeText = (n == 1) ? "Move" : "Scroll";
+        modeText = (n == 1) ? "Move" :
+                   (n == 2 && !hasTwoFingerSwipeRule(gestureConfig))
+                       ? "Scroll" : "Gesture";
       }
 
     } else if (n != prevCount) {
@@ -634,9 +1460,17 @@ void loop() {
           modeText = dragging ? "Drag" : "Move";
           sendPointerMove(dx, dy);
 
+        } else if (n == 2) {
+          if (hasTwoFingerSwipeRule(gestureConfig)) {
+            modeText = "Gesture";
+          } else {
+            modeText = "Scroll";
+            sendScroll(dx, dy);
+          }
+        } else if (n >= 3) {
+          modeText = "Gesture";
         } else {
-          modeText = "Scroll";
-          sendScroll(dx, dy);
+          modeText = "Multi-touch";
         }
       }
     }
@@ -658,7 +1492,7 @@ void loop() {
     }
 
   } else if (prevCount > 0) {
-    endGesture(now);
+    endGesture(now, gestureConfig);
     modeText = "Ready";
   }
 

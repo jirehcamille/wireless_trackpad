@@ -1,4 +1,11 @@
 import type { BatteryInfo } from '../types/device'
+import type { GestureCapabilities } from '../types/gestures'
+import {
+  decodeGestureCapabilities,
+  decodeGestureConfigWriteResult,
+  GESTURE_CAPABILITIES_UUID,
+  GESTURE_CONFIGURATION_UUID,
+} from './gestureProtocol'
 
 const TRACKPAD_NAME_PREFIX = 'ESP32_Trackpad'
 
@@ -48,6 +55,13 @@ export interface TrackpadGattSession {
   batteryError: string | null
   sensitivityCharacteristic: BluetoothRemoteGATTCharacteristic
   batteryCharacteristic: BluetoothRemoteGATTCharacteristic | null
+  gestureConfigurationCharacteristic:
+    | BluetoothRemoteGATTCharacteristic
+    | null
+  gestureCapabilitiesCharacteristic:
+    | BluetoothRemoteGATTCharacteristic
+    | null
+  gestureCapabilities: GestureCapabilities | null
 }
 
 export type AuthorizedTrackpadLookup =
@@ -305,6 +319,42 @@ async function initializeTrackpadConnection(
     logBluetoothDiagnostic('GATT step completed', { deviceName, step })
     throwIfAborted(signal)
 
+    let gestureConfigurationCharacteristic:
+      | BluetoothRemoteGATTCharacteristic
+      | null = null
+    let gestureCapabilitiesCharacteristic:
+      | BluetoothRemoteGATTCharacteristic
+      | null = null
+    let gestureCapabilities: GestureCapabilities | null = null
+    try {
+      gestureConfigurationCharacteristic =
+        await trackpadService.getCharacteristic(
+          GESTURE_CONFIGURATION_UUID
+        )
+      gestureCapabilitiesCharacteristic =
+        await trackpadService.getCharacteristic(
+          GESTURE_CAPABILITIES_UUID
+        )
+      const capabilitiesValue =
+        await gestureCapabilitiesCharacteristic.readValue()
+      gestureCapabilities = decodeGestureCapabilities(capabilitiesValue)
+      logBluetoothDiagnostic('Gesture configuration extension discovered', {
+        deviceName,
+        driverMaximumPoints: gestureCapabilities.driverMaximumPoints,
+        maximumObservedPoints: gestureCapabilities.maximumObservedPoints,
+      })
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
+        throw error
+      }
+      gestureConfigurationCharacteristic = null
+      gestureCapabilitiesCharacteristic = null
+      logBluetoothDiagnostic(
+        'Firmware does not expose the gesture configuration extension',
+        { deviceName }
+      )
+    }
+
     step = 'read status and sensitivity characteristics'
     logBluetoothDiagnostic('GATT step started', { deviceName, step })
     const [statusValue, sensitivityValue] = await Promise.all([
@@ -365,6 +415,9 @@ async function initializeTrackpadConnection(
       batteryError,
       sensitivityCharacteristic,
       batteryCharacteristic,
+      gestureConfigurationCharacteristic,
+      gestureCapabilitiesCharacteristic,
+      gestureCapabilities,
     }
   } catch (error) {
     logBluetoothDiagnosticError('GATT setup failed', error, {
@@ -518,6 +571,21 @@ export async function writeSensitivity(
 
   const encoded = new TextEncoder().encode(sensitivity.toFixed(3))
   await characteristic.writeValue(encoded)
+}
+
+export async function writeGestureConfiguration(
+  characteristic: BluetoothRemoteGATTCharacteristic,
+  encodedConfiguration: Uint8Array
+): Promise<number> {
+  if (encodedConfiguration.byteLength > 512) {
+    throw new Error('Gesture configuration exceeds the GATT value limit.')
+  }
+  const payload = new Uint8Array(
+    new ArrayBuffer(encodedConfiguration.byteLength)
+  )
+  payload.set(encodedConfiguration)
+  await characteristic.writeValue(payload)
+  return decodeGestureConfigWriteResult(await characteristic.readValue())
 }
 
 /**

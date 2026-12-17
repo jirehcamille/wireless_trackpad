@@ -1,4 +1,9 @@
 
+import type {
+  GestureCapabilities,
+  GestureProfile,
+} from './gestures'
+
 export type ConnectionStatus =
   | 'disconnected'
   | 'connecting'
@@ -13,6 +18,9 @@ export interface TrackpadDevice {
   sensitivity: number
   battery: BatteryInfo
   batteryError: string | null
+  gestureCapabilities: GestureCapabilities | null
+  gestureCapabilitiesError: string | null
+  gestureConfigurationSupported: boolean
 }
 
 export interface BatteryInfo {
@@ -22,8 +30,6 @@ export interface BatteryInfo {
 
 export interface TrackpadSettings {
   pointerSpeed: number
-  tapToClick: boolean
-  naturalScrolling: boolean
-  threeFingerGesture: string
-  fourFingerGesture: string
+  gestureProfiles: GestureProfile[]
+  activeGestureProfileId: string
 }

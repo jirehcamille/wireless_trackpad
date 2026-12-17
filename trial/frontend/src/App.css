@@ -741,6 +741,277 @@ button:disabled {
   border-color: #7777ee;
 }
 
+.gesture-settings-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.gesture-settings-content h2 {
+  margin: 0;
+  color: #f0f0f5;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.gesture-settings-content .panel-description {
+  margin-bottom: 16px;
+}
+
+.gesture-hardware-panel {
+  border-color: #41424d;
+}
+
+.gesture-capability-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.gesture-capability-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 13px;
+  border: 1px solid #34353e;
+  border-radius: 9px;
+  background: #1c1d23;
+}
+
+.gesture-capability-summary strong {
+  color: #e7e7ed;
+  font-size: 12px;
+}
+
+.gesture-capability-summary span,
+.gesture-hardware-note {
+  color: #9c9da8;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gesture-hardware-note {
+  margin: 14px 0 0;
+}
+
+.capability-tag {
+  padding: 4px 8px;
+  border: 1px solid #55432e;
+  border-radius: 20px;
+  color: #e0b56d;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.capability-tag-ready {
+  border-color: #2e684d;
+  color: #80dfac;
+}
+
+.gesture-profile-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.gesture-profile-heading .panel-description {
+  margin-bottom: 12px;
+}
+
+.gesture-profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gesture-profile-actions select,
+.gesture-profile-name input,
+.gesture-mapping select,
+.custom-shortcut select {
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid #41424d;
+  border-radius: 8px;
+  outline: none;
+  background: #22232a;
+  color: #eeeeF4;
+  font-size: 12px;
+}
+
+.gesture-profile-actions select:focus,
+.gesture-profile-name input:focus,
+.gesture-mapping select:focus,
+.custom-shortcut select:focus {
+  border-color: #7777ee;
+}
+
+.gesture-profile-name {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 380px;
+  margin: 15px 0;
+  color: #d7d7e0;
+  font-size: 12px;
+}
+
+.inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #d3d3dd;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.inline-toggle input {
+  accent-color: #7777ee;
+}
+
+.gesture-category-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+  padding: 14px 0;
+  border-top: 1px solid #34353c;
+  border-bottom: 1px solid #34353c;
+}
+
+.gesture-threshold-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  margin-top: 20px;
+}
+
+.gesture-range {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #d3d3dd;
+  font-size: 12px;
+}
+
+.gesture-range span {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gesture-range strong {
+  color: #eeeeF4;
+}
+
+.gesture-range input {
+  width: 100%;
+  accent-color: #7777ee;
+}
+
+.gesture-mapping-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gesture-mapping {
+  padding: 15px;
+  border: 1px solid #35363f;
+  border-radius: 10px;
+  background: #1c1d23;
+}
+
+.gesture-mapping-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.gesture-mapping-heading .text-button {
+  margin-left: auto;
+}
+
+.gesture-mapping-fields {
+  display: grid;
+  grid-template-columns: minmax(115px, 0.7fr) minmax(140px, 0.9fr)
+    minmax(115px, 0.7fr) minmax(220px, 1.5fr);
+  gap: 12px;
+}
+
+.gesture-mapping-fields label,
+.custom-shortcut > label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  color: #a8a9b4;
+  font-size: 11px;
+}
+
+.gesture-mapping-fields select,
+.custom-shortcut select {
+  width: 100%;
+}
+
+.gesture-conflict {
+  padding: 11px 13px;
+  border: 1px solid #78434d;
+  border-radius: 8px;
+  background: #2b1c23;
+  color: #f1a5b0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.custom-shortcut {
+  display: grid;
+  grid-template-columns: 1fr minmax(160px, 0.5fr);
+  gap: 12px;
+  margin-top: 14px;
+  color: #a8a9b4;
+  font-size: 11px;
+}
+
+.shortcut-modifiers {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.gesture-sensitivity-range {
+  margin-top: 15px;
+}
+
+.gesture-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gesture-preview-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 10px 12px;
+  border: 1px solid #34353e;
+  border-radius: 8px;
+  color: #c9c9d2;
+  font-size: 12px;
+}
+
+.gesture-preview-list strong {
+  color: #eeeeF4;
+  text-align: right;
+}
+
 /* =========================================
    DEVICE SETTINGS PANEL
 ========================================= */
@@ -892,6 +1163,14 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
+  .gesture-profile-heading {
+    flex-direction: column;
+  }
+
+  .gesture-mapping-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .device-settings-panel {
     grid-column: auto;
   }
@@ -936,5 +1215,22 @@ button:disabled {
   .configuration-heading {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .gesture-capability-summary,
+  .gesture-category-grid,
+  .gesture-threshold-grid,
+  .gesture-mapping-fields,
+  .custom-shortcut {
+    grid-template-columns: 1fr;
+  }
+
+  .gesture-preview-list li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .gesture-preview-list strong {
+    text-align: left;
   }
 }
