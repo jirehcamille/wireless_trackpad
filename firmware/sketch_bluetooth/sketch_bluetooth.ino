@@ -863,8 +863,14 @@ static void sendScroll(float dx, float dy) {
   }
 }
 
-static void leftClick() {
+static void syncMouseButtons() {
   if (!mouse.isPaired()) return;
+  mouse.setButton(MouseButton::Left, btnLeft.stable || dragging);
+  mouse.setButton(MouseButton::Right, btnRight.stable);
+}
+
+static void leftClick() {
+  if (!mouse.isPaired() || btnLeft.stable || dragging) return;
 
   mouse.setButton(MouseButton::Left, true);
   delay(20);
@@ -872,7 +878,7 @@ static void leftClick() {
 }
 
 static void rightClick() {
-  if (!mouse.isPaired()) return;
+  if (!mouse.isPaired() || btnRight.stable) return;
 
   mouse.setButton(MouseButton::Right, true);
   delay(20);
@@ -892,9 +898,7 @@ static bool pollButton(ButtonState& btn, uint32_t now) {
 
     btn.stable = raw;
 
-    if (mouse.isPaired()) {
-      mouse.setButton(btn.button, raw);
-    }
+    syncMouseButtons();
 
     changed = true;
   }
@@ -1399,10 +1403,8 @@ static void endGesture(
       maxFingers == 1;
 
   if (dragging) {
-    if (mouse.isPaired()) {
-      mouse.setButton(MouseButton::Left, false);
-    }
     dragging = false;
+    syncMouseButtons();
     lastTapMs = 0;
     return;
   }
@@ -2157,6 +2159,10 @@ void loop() {
   bool leftChanged = pollButton(btnLeft, now);
   bool rightChanged = pollButton(btnRight, now);
   bool btnChanged = leftChanged || rightChanged;
+  static bool buttonsWerePaired = false;
+  const bool buttonsPaired = mouse.isPaired();
+  if (buttonsPaired && !buttonsWerePaired) syncMouseButtons();
+  buttonsWerePaired = buttonsPaired;
 
   if (now - lastFrameMs < TRAIL_STEP_MS) return;
 
@@ -2275,9 +2281,7 @@ void loop() {
         dragging = true;
         modeText = "Drag";
 
-        if (mouse.isPaired()) {
-          mouse.setButton(MouseButton::Left, true);
-        }
+        syncMouseButtons();
 
       } else {
         lastTapMs = 0;
@@ -2298,9 +2302,7 @@ void loop() {
       if (n >= 2 && dragging) {
         dragging = false;
 
-        if (mouse.isPaired()) {
-          mouse.setButton(MouseButton::Left, false);
-        }
+        syncMouseButtons();
       }
 
       settleUntil = now + SETTLE_MS;
