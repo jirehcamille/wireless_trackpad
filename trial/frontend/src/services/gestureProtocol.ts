@@ -310,6 +310,24 @@ export const GESTURE_ACTIONS: GestureActionOption[] = [
     action: { kind: 'trackpad', operation: 'set-sensitivity', value: 1.4 },
   },
   {
+    id: 'left-click',
+    category: 'Trackpad controls',
+    label: 'Left click',
+    action: trackpad('left-click'),
+  },
+  {
+    id: 'right-click',
+    category: 'Trackpad controls',
+    label: 'Right click',
+    action: trackpad('right-click'),
+  },
+  {
+    id: 'double-click',
+    category: 'Trackpad controls',
+    label: 'Double click',
+    action: trackpad('double-click'),
+  },
+  {
     id: 'disabled',
     category: 'No action',
     label: 'Disabled',
@@ -361,6 +379,9 @@ const TRACKPAD_ACTION_CODES: Record<TrackpadAction, number> = {
   'toggle-natural-scrolling': 7,
   'toggle-tap-to-click': 8,
   'set-sensitivity': 9,
+  'left-click': 10,
+  'right-click': 11,
+  'double-click': 12,
 }
 
 const FLAG_BITS = {
@@ -457,7 +478,7 @@ function validateProfile(profile: GestureProfile): void {
   const keys = new Set<string>()
   for (const mapping of profile.mappings) {
     if (
-      ![2, 3, 4, 5].includes(mapping.fingers) ||
+      ![1, 2, 3, 4, 5].includes(mapping.fingers) ||
       !(mapping.type in TYPE_CODES)
     ) {
       throw new Error('The gesture mapping contains an unsupported gesture.')

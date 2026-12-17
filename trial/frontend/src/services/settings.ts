@@ -16,7 +16,7 @@ function keyboard(
 
 function mapping(
   id: string,
-  fingers: 2 | 3 | 4 | 5,
+  fingers: 1 | 2 | 3 | 4 | 5,
   direction: 'up' | 'down' | 'left' | 'right',
   action: GestureAction
 ): GestureMapping {
@@ -52,6 +52,22 @@ export function createDefaultGestureProfile(
     holdDurationMs: 600,
     doubleTapWindowMs: 350,
     mappings: [
+      {
+        id: 'default-1-tap',
+        enabled: true,
+        fingers: 1,
+        type: 'tap',
+        direction: null,
+        action: { kind: 'trackpad', operation: 'left-click' },
+      },
+      {
+        id: 'default-2-tap',
+        enabled: true,
+        fingers: 2,
+        type: 'tap',
+        direction: null,
+        action: { kind: 'trackpad', operation: 'right-click' },
+      },
       mapping('default-3-up', 3, 'up', keyboard(0x08, 0x2b)),
       mapping('default-3-down', 3, 'down', keyboard(0x08, 0x07)),
       mapping('default-3-left', 3, 'left', keyboard(0x09, 0x50)),
@@ -104,6 +120,9 @@ function isGestureAction(value: unknown): value is GestureAction {
         'toggle-natural-scrolling',
         'toggle-tap-to-click',
         'set-sensitivity',
+        'left-click',
+        'right-click',
+        'double-click',
       ].includes(value.operation) &&
       (value.value === undefined || typeof value.value === 'number')
     )
@@ -137,7 +156,7 @@ function isGestureProfile(value: unknown): value is GestureProfile {
       return (
         typeof mappingValue.id === 'string' &&
         typeof mappingValue.enabled === 'boolean' &&
-        [2, 3, 4, 5].includes(Number(mappingValue.fingers)) &&
+        [1, 2, 3, 4, 5].includes(Number(mappingValue.fingers)) &&
         [
           'swipe',
           'tap',

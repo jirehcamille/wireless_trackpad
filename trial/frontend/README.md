@@ -75,6 +75,7 @@ click, swipes, taps, holds, and pinches. Action codes 1–2 are keyboard and
 consumer-control reports; codes 3–9 respectively toggle scrolling, increase
 sensitivity, decrease sensitivity, toggle gesture recognition, toggle natural
 scrolling, toggle tap-to-click, and set sensitivity.
+Codes 10–12 are left click, right click, and double click.
 
 Long press and hold use the same duration threshold, so only one can be mapped
 per finger count. A release mapping runs when the fingers lift after that
@@ -90,6 +91,27 @@ the fitted controller model is not identified by the project configuration.
 The interface therefore marks finger counts as observed only after firmware
 reports them; unobserved counts, including five-finger gestures, are
 conditional and may not be available on the physical hardware.
+
+## Standalone firmware configuration
+
+Open Serial Monitor at `115200` baud with newline line endings. Send `HELP`
+for the command list. The firmware accepts `STATUS`, `GESTURE LIST`, `GESTURE
+ACTIONS`, `GESTURE TYPES`, `GESTURE CAPS`, `GESTURE SET`, `GESTURE CUSTOM`,
+`GESTURE ENABLE`, `GESTURE DISABLE`, `GESTURE TEST`, `GESTURE DEBUG ON/OFF`,
+`GESTURE SAVE/LOAD/RESET`, `SETTINGS LIST`, `SETTINGS SET`, `SETTINGS SAVE`,
+and `SETTINGS RESET`.
+
+Examples:
+
+- `GESTURE SET 3 SWIPE_UP TASK_VIEW`
+- `GESTURE SET 4 SWIPE_LEFT PREV_TRACK`
+- `GESTURE CUSTOM 3 SWIPE_RIGHT CTRL SHIFT R`
+- `GESTURE TEST VOLUME_UP`
+- `GESTURE DEBUG ON`
+- `SETTINGS SET SENSITIVITY 1.6`
+- `GESTURE SAVE`
+
+The ESP32 restores valid saved gesture mappings and sensitivity after restart.
 
 You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
 

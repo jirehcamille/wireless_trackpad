@@ -1,4 +1,4 @@
-export type FingerCount = 2 | 3 | 4 | 5
+export type FingerCount = 1 | 2 | 3 | 4 | 5
 
 export type GestureType =
   | 'swipe'
@@ -20,6 +20,9 @@ export type TrackpadAction =
   | 'toggle-natural-scrolling'
   | 'toggle-tap-to-click'
   | 'set-sensitivity'
+  | 'left-click'
+  | 'right-click'
+  | 'double-click'
 
 export type GestureAction =
   | { kind: 'disabled' }

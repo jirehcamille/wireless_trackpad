@@ -38,7 +38,7 @@ interface GestureSettingsProps {
 const ACTION_CATEGORIES = Array.from(
   new Set(GESTURE_ACTIONS.map((option) => option.category))
 )
-const FINGER_COUNTS: FingerCount[] = [2, 3, 4, 5]
+const FINGER_COUNTS: FingerCount[] = [1, 2, 3, 4, 5]
 const GESTURE_TYPES = Object.keys(GESTURE_TYPE_LABELS) as GestureType[]
 
 function gestureKey(mapping: GestureMapping): string {

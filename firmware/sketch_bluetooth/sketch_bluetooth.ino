@@ -3,6 +3,7 @@
 #include "lgfx_config.h"
 #include <HijelHID_BLEMouse.h>
 #include <NimBLEDevice.h>
+#include <Preferences.h>
 #include <math.h>
 #include <stdlib.h>
 #include <vector>
@@ -85,6 +86,9 @@ enum class GestureAction : uint8_t {
   ToggleNaturalScrolling = 7,
   ToggleTapToClick = 8,
   SetSensitivity = 9,
+  LeftClick = 10,
+  RightClick = 11,
+  DoubleClick = 12,
 };
 
 struct GestureRule {
@@ -160,8 +164,13 @@ static uint32_t lastGestureMs = 0;
 static bool pendingMultiTap = false;
 static uint8_t pendingMultiTapFingers = 0;
 static uint32_t pendingMultiTapMs = 0;
+static bool pendingSingleTap = false;
+static uint32_t pendingSingleTapMs = 0;
 static NimBLECharacteristic* gestureConfigurationCharacteristic = nullptr;
 static NimBLECharacteristic* gestureCapabilitiesCharacteristic = nullptr;
+static Preferences gesturePreferences;
+static bool gestureDebugEnabled = false;
+static String serialCommandLine;
 
 // ------------------------- Physical Buttons ------------------------------
 
@@ -343,6 +352,7 @@ public:
     );
 
     characteristic->setValue(value);
+    saveTrackpadConfiguration();
   }
 };
 
@@ -376,10 +386,10 @@ static bool isValidGestureRule(const GestureRule& rule) {
   const uint8_t direction = static_cast<uint8_t>(rule.direction);
   const uint8_t action = static_cast<uint8_t>(rule.action);
 
-  if (rule.fingers < 2 || rule.fingers > MAX_FINGERS ||
+  if (rule.fingers < 1 || rule.fingers > MAX_FINGERS ||
       type < static_cast<uint8_t>(GestureType::Swipe) ||
       type > static_cast<uint8_t>(GestureType::PinchOut) ||
-      action > static_cast<uint8_t>(GestureAction::SetSensitivity)) {
+      action > static_cast<uint8_t>(GestureAction::DoubleClick)) {
     return false;
   }
 
@@ -407,6 +417,13 @@ static bool isValidGestureRule(const GestureRule& rule) {
   if (rule.action == GestureAction::SetSensitivity) {
     return rule.modifiers == 0 && rule.keyCode == 0 &&
            rule.parameter >= 500 && rule.parameter <= 3000;
+  }
+
+  if (rule.action == GestureAction::LeftClick ||
+      rule.action == GestureAction::RightClick ||
+      rule.action == GestureAction::DoubleClick) {
+    return rule.modifiers == 0 && rule.keyCode == 0 &&
+           rule.parameter == 0;
   }
 
   return rule.modifiers == 0 && rule.keyCode == 0 &&
@@ -524,10 +541,227 @@ static void initializeDefaultGestureConfig() {
   activeGestureConfig.pinchThreshold = 28;
   activeGestureConfig.holdDurationMs = 600;
   activeGestureConfig.doubleTapWindowMs = DOUBLE_TAP_MS;
+  GestureRule& oneFingerTap =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  oneFingerTap = {
+    1,
+    GestureType::Tap,
+    GestureDirection::None,
+    GestureAction::LeftClick,
+    0,
+    0,
+    0
+  };
+  GestureRule& twoFingerTap =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  twoFingerTap = {
+    2,
+    GestureType::Tap,
+    GestureDirection::None,
+    GestureAction::RightClick,
+    0,
+    0,
+    0
+  };
+  GestureRule& twoFingerPinchIn =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  twoFingerPinchIn = {
+    2,
+    GestureType::PinchIn,
+    GestureDirection::None,
+    GestureAction::KeyboardShortcut,
+    0x01,
+    0x2D,
+    0
+  };
+  GestureRule& twoFingerPinchOut =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  twoFingerPinchOut = {
+    2,
+    GestureType::PinchOut,
+    GestureDirection::None,
+    GestureAction::KeyboardShortcut,
+    0x01,
+    0x2E,
+    0
+  };
   addDefaultRule(3, GestureDirection::Up, 0x08, 0x2B);
   addDefaultRule(3, GestureDirection::Down, 0x08, 0x07);
   addDefaultRule(3, GestureDirection::Left, 0x09, 0x50);
   addDefaultRule(3, GestureDirection::Right, 0x09, 0x4F);
+
+  GestureRule& threeFingerTap =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  threeFingerTap = {
+    3,
+    GestureType::Tap,
+    GestureDirection::None,
+    GestureAction::KeyboardShortcut,
+    0,
+    0x46,
+    0
+  };
+
+  GestureRule& fourFingerUp =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  fourFingerUp = {
+    4,
+    GestureType::Swipe,
+    GestureDirection::Up,
+    GestureAction::ConsumerControl,
+    0,
+    0,
+    0x00E9
+  };
+  GestureRule& fourFingerDown =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  fourFingerDown = {
+    4,
+    GestureType::Swipe,
+    GestureDirection::Down,
+    GestureAction::ConsumerControl,
+    0,
+    0,
+    0x00EA
+  };
+  GestureRule& fourFingerLeft =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  fourFingerLeft = {
+    4,
+    GestureType::Swipe,
+    GestureDirection::Left,
+    GestureAction::ConsumerControl,
+    0,
+    0,
+    0x00B6
+  };
+  GestureRule& fourFingerRightRule =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  fourFingerRightRule = {
+    4,
+    GestureType::Swipe,
+    GestureDirection::Right,
+    GestureAction::ConsumerControl,
+    0,
+    0,
+    0x00B5
+  };
+  GestureRule& fourFingerTap =
+      activeGestureConfig.rules[activeGestureConfig.ruleCount++];
+  fourFingerTap = {
+    4,
+    GestureType::Tap,
+    GestureDirection::None,
+    GestureAction::ConsumerControl,
+    0,
+    0,
+    0x00CD
+  };
+}
+
+static bool encodeGestureConfiguration(
+    const GestureConfiguration& config,
+    std::string& value) {
+  if (config.ruleCount > MAX_GESTURE_RULES) return false;
+
+  const size_t length =
+      GESTURE_CONFIG_HEADER_SIZE +
+      config.ruleCount * GESTURE_CONFIG_RULE_SIZE +
+      GESTURE_CONFIG_CRC_SIZE;
+  value.assign(length, 0);
+  uint8_t* bytes = reinterpret_cast<uint8_t*>(&value[0]);
+  bytes[0] = 'W';
+  bytes[1] = 'T';
+  bytes[2] = GESTURE_CONFIG_VERSION;
+  bytes[3] = config.flags;
+  bytes[4] = config.swipeThreshold;
+  bytes[5] = config.pinchThreshold;
+  bytes[6] = static_cast<uint8_t>(config.holdDurationMs & 0xFF);
+  bytes[7] = static_cast<uint8_t>(config.holdDurationMs >> 8);
+  bytes[8] = static_cast<uint8_t>(config.doubleTapWindowMs & 0xFF);
+  bytes[9] = static_cast<uint8_t>(config.doubleTapWindowMs >> 8);
+  bytes[10] = config.ruleCount;
+
+  size_t offset = GESTURE_CONFIG_HEADER_SIZE;
+  for (uint8_t i = 0; i < config.ruleCount; i++) {
+    const GestureRule& rule = config.rules[i];
+    bytes[offset] = rule.fingers;
+    bytes[offset + 1] = static_cast<uint8_t>(rule.type);
+    bytes[offset + 2] = static_cast<uint8_t>(rule.direction);
+    bytes[offset + 3] = static_cast<uint8_t>(rule.action);
+    bytes[offset + 4] = rule.modifiers;
+    bytes[offset + 5] = rule.keyCode;
+    bytes[offset + 6] = static_cast<uint8_t>(rule.parameter & 0xFF);
+    bytes[offset + 7] = static_cast<uint8_t>(rule.parameter >> 8);
+    offset += GESTURE_CONFIG_RULE_SIZE;
+  }
+
+  const uint16_t crc = gestureCrc16(bytes, length - 2);
+  bytes[length - 2] = static_cast<uint8_t>(crc & 0xFF);
+  bytes[length - 1] = static_cast<uint8_t>(crc >> 8);
+  return true;
+}
+
+static bool saveTrackpadConfiguration() {
+  GestureConfiguration config = snapshotGestureConfig();
+  std::string encoded;
+  if (!encodeGestureConfiguration(config, encoded)) return false;
+
+  gesturePreferences.begin("trackpad", false);
+  const size_t written =
+      gesturePreferences.putBytes("gestures", encoded.data(), encoded.size());
+  const size_t sensitivityWritten =
+      gesturePreferences.putFloat("sensitivity", SENSITIVITY);
+  gesturePreferences.end();
+
+  if (written != encoded.size() || sensitivityWritten == 0) {
+    Serial.println("[SETTINGS] Failed to save trackpad configuration");
+    return false;
+  }
+  Serial.println("[SETTINGS] Trackpad configuration saved");
+  return true;
+}
+
+static bool loadTrackpadConfiguration() {
+  initializeDefaultGestureConfig();
+
+  gesturePreferences.begin("trackpad", true);
+  if (gesturePreferences.isKey("sensitivity")) {
+    const float sensitivity = gesturePreferences.getFloat("sensitivity");
+    if (isfinite(sensitivity) &&
+        sensitivity >= 0.5f &&
+        sensitivity <= 3.0f) {
+      SENSITIVITY = sensitivity;
+    }
+  }
+
+  const size_t encodedSize =
+      gesturePreferences.getBytesLength("gestures");
+  if (encodedSize > 0 && encodedSize <= 11 + 32 * 8 + 2) {
+    std::vector<uint8_t> encoded(encodedSize);
+    if (gesturePreferences.getBytes(
+            "gestures", encoded.data(), encodedSize) == encodedSize) {
+      GestureConfiguration loaded;
+      if (decodeGestureConfiguration(
+              std::string(
+                  reinterpret_cast<const char*>(encoded.data()),
+                  encodedSize),
+              loaded)) {
+        portENTER_CRITICAL(&gestureConfigMux);
+        activeGestureConfig = loaded;
+        portEXIT_CRITICAL(&gestureConfigMux);
+        gesturePreferences.end();
+        Serial.printf(
+            "[SETTINGS] Loaded %u saved gesture mappings\n",
+            static_cast<unsigned>(loaded.ruleCount)
+        );
+        return true;
+      }
+    }
+  }
+  gesturePreferences.end();
+  Serial.println("[SETTINGS] No valid saved configuration; defaults loaded");
+  return false;
 }
 
 class GestureConfigurationCallback : public NimBLECharacteristicCallbacks {
@@ -565,6 +799,7 @@ public:
       gestureCapabilitiesDirty = true;
       gestureConfigChanged = true;
       portEXIT_CRITICAL(&gestureConfigMux);
+      saveTrackpadConfiguration();
       Serial.printf(
           "[GESTURE] Configuration accepted: %u rules, generation %u\n",
           candidate.ruleCount,
@@ -830,41 +1065,47 @@ static void writeSensitivityValue() {
   characteristic->setValue(value);
 }
 
-static void executeGestureAction(const GestureRule& rule) {
+static bool executeGestureAction(const GestureRule& rule) {
   switch (rule.action) {
     case GestureAction::KeyboardShortcut:
       if (!mouse.sendKeyboardShortcut(rule.modifiers, rule.keyCode)) {
         Serial.println("[GESTURE] Keyboard action could not be sent");
+        return false;
       }
-      break;
+      return true;
     case GestureAction::ConsumerControl:
       if (!mouse.sendConsumerControl(rule.parameter)) {
         Serial.println("[GESTURE] Media action could not be sent");
+        return false;
       }
-      break;
+      return true;
     case GestureAction::ToggleScrolling: {
       const GestureConfiguration config = snapshotGestureConfig();
       setGestureFlag(
           ScrollingEnabled,
           (config.flags & ScrollingEnabled) == 0
       );
-      break;
+      saveTrackpadConfiguration();
+      return true;
     }
     case GestureAction::SensitivityUp:
       SENSITIVITY = fminf(3.0f, SENSITIVITY + 0.1f);
       writeSensitivityValue();
-      break;
+      saveTrackpadConfiguration();
+      return true;
     case GestureAction::SensitivityDown:
       SENSITIVITY = fmaxf(0.5f, SENSITIVITY - 0.1f);
       writeSensitivityValue();
-      break;
+      saveTrackpadConfiguration();
+      return true;
     case GestureAction::ToggleGestures: {
       const GestureConfiguration config = snapshotGestureConfig();
       setGestureFlag(
           GestureEnabled,
           (config.flags & GestureEnabled) == 0
       );
-      break;
+      saveTrackpadConfiguration();
+      return true;
     }
     case GestureAction::ToggleNaturalScrolling: {
       const GestureConfiguration config = snapshotGestureConfig();
@@ -872,7 +1113,8 @@ static void executeGestureAction(const GestureRule& rule) {
           NaturalScrolling,
           (config.flags & NaturalScrolling) == 0
       );
-      break;
+      saveTrackpadConfiguration();
+      return true;
     }
     case GestureAction::ToggleTapToClick: {
       const GestureConfiguration config = snapshotGestureConfig();
@@ -880,15 +1122,28 @@ static void executeGestureAction(const GestureRule& rule) {
           TapToClickEnabled,
           (config.flags & TapToClickEnabled) == 0
       );
-      break;
+      saveTrackpadConfiguration();
+      return true;
     }
     case GestureAction::SetSensitivity:
       SENSITIVITY = static_cast<float>(rule.parameter) / 1000.0f;
       writeSensitivityValue();
-      break;
+      saveTrackpadConfiguration();
+      return true;
+    case GestureAction::LeftClick:
+      leftClick();
+      return true;
+    case GestureAction::RightClick:
+      rightClick();
+      return true;
+    case GestureAction::DoubleClick:
+      leftClick();
+      leftClick();
+      return true;
     case GestureAction::Disabled:
-      break;
+      return false;
   }
+  return false;
 }
 
 static bool dispatchGesture(
@@ -899,13 +1154,35 @@ static bool dispatchGesture(
     uint32_t now) {
   const GestureRule* rule =
       findGestureRule(config, fingers, type, direction);
-  if (!rule) return false;
+  if (!rule) {
+    if (gestureDebugEnabled) {
+      Serial.printf(
+          "[GESTURE DEBUG] Rejected: fingers=%u type=%u direction=%u "
+          "(no mapping)\n",
+          fingers,
+          static_cast<unsigned>(type),
+          static_cast<unsigned>(direction)
+      );
+    }
+    return false;
+  }
 
   if (type == GestureType::Release ||
       lastGestureMs == 0 ||
       now - lastGestureMs >= 500) {
-    executeGestureAction(*rule);
+    const bool sent = executeGestureAction(*rule);
     lastGestureMs = now;
+    if (gestureDebugEnabled) {
+      Serial.printf(
+          "[GESTURE DEBUG] Recognized: fingers=%u type=%u direction=%u "
+          "action=%u result=%s\n",
+          fingers,
+          static_cast<unsigned>(type),
+          static_cast<unsigned>(direction),
+          static_cast<unsigned>(rule->action),
+          sent ? "sent" : "not-sent"
+      );
+    }
   }
   return true;
 }
@@ -1125,6 +1402,20 @@ static void resolvePendingMultiTap(
   }
 }
 
+static void resolvePendingSingleTap(
+    uint32_t now,
+    const GestureConfiguration& config) {
+  if (!pendingSingleTap) return;
+  if (now - pendingSingleTapMs <= config.doubleTapWindowMs) return;
+  pendingSingleTap = false;
+  if (!dispatchGesture(
+          config, 1, GestureType::Tap,
+          GestureDirection::None, now) &&
+      (config.flags & TapToClickEnabled) != 0) {
+    leftClick();
+  }
+}
+
 static void finishGestureTracking(
     uint32_t now,
     const GestureConfiguration& config) {
@@ -1202,11 +1493,653 @@ static void endGesture(
     return;
   }
 
-  if (isSingleTap && (config.flags & TapToClickEnabled) != 0) {
-    leftClick();
+  if (isSingleTap) {
+    if (pendingSingleTap &&
+        now - pendingSingleTapMs <= config.doubleTapWindowMs) {
+      pendingSingleTap = false;
+      if (!dispatchGesture(
+              config, 1, GestureType::DoubleTap,
+              GestureDirection::None, now) &&
+          (config.flags & TapToClickEnabled) != 0) {
+        leftClick();
+        leftClick();
+      }
+      lastTapMs = now;
+      return;
+    }
+
+    const bool hasDoubleTap =
+        findGestureRule(
+            config, 1, GestureType::DoubleTap
+        ) != nullptr;
+    if (hasDoubleTap) {
+      pendingSingleTap = true;
+      pendingSingleTapMs = now;
+      lastTapMs = 0;
+      return;
+    }
+
+    if (!dispatchGesture(
+            config, 1, GestureType::Tap,
+            GestureDirection::None, now) &&
+        (config.flags & TapToClickEnabled) != 0) {
+      leftClick();
+    }
     lastTapMs = now;
   } else {
+    pendingSingleTap = false;
     lastTapMs = 0;
+  }
+}
+
+// --------------------------- Serial configuration ------------------------
+
+static uint8_t splitSerialCommand(
+    String command,
+    String parts[],
+    uint8_t maximumParts) {
+  command.trim();
+  uint8_t count = 0;
+  int start = 0;
+  while (count < maximumParts) {
+    while (start < (int)command.length() &&
+           command[start] == ' ') {
+      start++;
+    }
+    if (start >= (int)command.length()) break;
+    int end = command.indexOf(' ', start);
+    if (end < 0) end = command.length();
+    parts[count++] = command.substring(start, end);
+    start = end + 1;
+  }
+  for (uint8_t i = 0; i < count; i++) {
+    parts[i].trim();
+    parts[i].toUpperCase();
+  }
+  return count;
+}
+
+static GestureDirection gestureDirectionFromName(
+    const String& name) {
+  if (name == "SWIPE_UP" || name == "UP") return GestureDirection::Up;
+  if (name == "SWIPE_DOWN" || name == "DOWN") return GestureDirection::Down;
+  if (name == "SWIPE_LEFT" || name == "LEFT") return GestureDirection::Left;
+  if (name == "SWIPE_RIGHT" || name == "RIGHT") return GestureDirection::Right;
+  return GestureDirection::None;
+}
+
+static GestureType gestureTypeFromName(
+    const String& name) {
+  if (name == "SWIPE_UP" || name == "SWIPE_DOWN" ||
+      name == "SWIPE_LEFT" || name == "SWIPE_RIGHT") {
+    return GestureType::Swipe;
+  }
+  if (name == "TAP") return GestureType::Tap;
+  if (name == "DOUBLE_TAP") return GestureType::DoubleTap;
+  if (name == "LONG_PRESS") return GestureType::LongPress;
+  if (name == "HOLD") return GestureType::Hold;
+  if (name == "RELEASE") return GestureType::Release;
+  if (name == "PINCH_IN") return GestureType::PinchIn;
+  if (name == "PINCH_OUT" || name == "SPREAD") {
+    return GestureType::PinchOut;
+  }
+  return static_cast<GestureType>(0);
+}
+
+static bool parseSerialAction(
+    const String& name,
+    GestureRule& rule) {
+  rule.modifiers = 0;
+  rule.keyCode = 0;
+  rule.parameter = 0;
+
+  if (name == "DISABLED" || name == "NONE") {
+    rule.action = GestureAction::Disabled;
+  } else if (name == "SHOW_DESKTOP") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x08;
+    rule.keyCode = 0x07;
+  } else if (name == "TASK_VIEW") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x08;
+    rule.keyCode = 0x2B;
+  } else if (name == "PREV_DESKTOP") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x09;
+    rule.keyCode = 0x50;
+  } else if (name == "NEXT_DESKTOP") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x09;
+    rule.keyCode = 0x4F;
+  } else if (name == "SWITCH_APPS") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x04;
+    rule.keyCode = 0x2B;
+  } else if (name == "START_MENU") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x08;
+  } else if (name == "SETTINGS") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x08;
+    rule.keyCode = 0x0C;
+  } else if (name == "FILE_EXPLORER") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x08;
+    rule.keyCode = 0x08;
+  } else if (name == "LOCK_WINDOWS") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x08;
+    rule.keyCode = 0x0F;
+  } else if (name == "SCREENSHOT") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.keyCode = 0x46;
+  } else if (name == "SCREEN_SNIPPING") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x0A;
+    rule.keyCode = 0x16;
+  } else if (name == "COPY") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x06;
+  } else if (name == "PASTE") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x19;
+  } else if (name == "CUT") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x1B;
+  } else if (name == "UNDO") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x1D;
+  } else if (name == "REDO") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x1C;
+  } else if (name == "SELECT_ALL") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x04;
+  } else if (name == "MINIMIZE_WINDOW") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x08;
+    rule.keyCode = 0x51;
+  } else if (name == "MAXIMIZE_WINDOW") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x08;
+    rule.keyCode = 0x52;
+  } else if (name == "CLOSE_WINDOW") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x04;
+    rule.keyCode = 0x3D;
+  } else if (name == "PREV_TAB") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x03;
+    rule.keyCode = 0x2B;
+  } else if (name == "NEXT_TAB") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x2B;
+  } else if (name == "ZOOM_IN") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x2E;
+  } else if (name == "ZOOM_OUT") {
+    rule.action = GestureAction::KeyboardShortcut;
+    rule.modifiers = 0x01;
+    rule.keyCode = 0x2D;
+  } else if (name == "PLAY_PAUSE") {
+    rule.action = GestureAction::ConsumerControl;
+    rule.parameter = 0x00CD;
+  } else if (name == "NEXT_TRACK" || name == "NEXT_TRACKS") {
+    rule.action = GestureAction::ConsumerControl;
+    rule.parameter = 0x00B5;
+  } else if (name == "PREV_TRACK" || name == "PREVIOUS_TRACK") {
+    rule.action = GestureAction::ConsumerControl;
+    rule.parameter = 0x00B6;
+  } else if (name == "VOLUME_UP") {
+    rule.action = GestureAction::ConsumerControl;
+    rule.parameter = 0x00E9;
+  } else if (name == "VOLUME_DOWN") {
+    rule.action = GestureAction::ConsumerControl;
+    rule.parameter = 0x00EA;
+  } else if (name == "MUTE") {
+    rule.action = GestureAction::ConsumerControl;
+    rule.parameter = 0x00E2;
+  } else if (name == "TOGGLE_SCROLLING") {
+    rule.action = GestureAction::ToggleScrolling;
+  } else if (name == "SENSITIVITY_UP") {
+    rule.action = GestureAction::SensitivityUp;
+  } else if (name == "SENSITIVITY_DOWN") {
+    rule.action = GestureAction::SensitivityDown;
+  } else if (name == "TOGGLE_GESTURES") {
+    rule.action = GestureAction::ToggleGestures;
+  } else if (name == "TOGGLE_NATURAL_SCROLLING") {
+    rule.action = GestureAction::ToggleNaturalScrolling;
+  } else if (name == "TOGGLE_TAP_TO_CLICK") {
+    rule.action = GestureAction::ToggleTapToClick;
+  } else if (name == "LEFT_CLICK") {
+    rule.action = GestureAction::LeftClick;
+  } else if (name == "RIGHT_CLICK") {
+    rule.action = GestureAction::RightClick;
+  } else if (name == "DOUBLE_CLICK") {
+    rule.action = GestureAction::DoubleClick;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+static bool installSerialGestureMapping(
+    uint8_t fingers,
+    GestureType type,
+    GestureDirection direction,
+    const GestureRule& replacement) {
+  if (fingers < 1 || fingers > MAX_FINGERS ||
+      type == static_cast<GestureType>(0)) {
+    return false;
+  }
+
+  GestureConfiguration config = snapshotGestureConfig();
+  for (uint8_t i = 0; i < config.ruleCount; i++) {
+    GestureRule& existing = config.rules[i];
+    if (existing.fingers == fingers &&
+        existing.type == type &&
+        existing.direction == direction) {
+      existing = replacement;
+      if (!isValidGestureRule(existing)) return false;
+      portENTER_CRITICAL(&gestureConfigMux);
+      activeGestureConfig = config;
+      gestureConfigGeneration++;
+      gestureCapabilitiesDirty = true;
+      gestureConfigChanged = true;
+      portEXIT_CRITICAL(&gestureConfigMux);
+      return true;
+    }
+  }
+
+  if (config.ruleCount >= MAX_GESTURE_RULES) return false;
+  GestureRule& newRule = config.rules[config.ruleCount++];
+  newRule = replacement;
+  if (!isValidGestureRule(newRule)) return false;
+  portENTER_CRITICAL(&gestureConfigMux);
+  activeGestureConfig = config;
+  gestureConfigGeneration++;
+  gestureCapabilitiesDirty = true;
+  gestureConfigChanged = true;
+  portEXIT_CRITICAL(&gestureConfigMux);
+  return true;
+}
+
+static void printGestureActions() {
+  Serial.println(
+      "Actions: SHOW_DESKTOP TASK_VIEW PREV_DESKTOP NEXT_DESKTOP "
+      "SWITCH_APPS START_MENU SETTINGS FILE_EXPLORER LOCK_WINDOWS "
+      "SCREENSHOT SCREEN_SNIPPING COPY PASTE CUT UNDO REDO SELECT_ALL "
+      "MINIMIZE_WINDOW MAXIMIZE_WINDOW CLOSE_WINDOW PREV_TAB NEXT_TAB "
+      "ZOOM_IN ZOOM_OUT PLAY_PAUSE NEXT_TRACK PREV_TRACK VOLUME_UP "
+      "VOLUME_DOWN MUTE TOGGLE_SCROLLING SENSITIVITY_UP "
+      "SENSITIVITY_DOWN TOGGLE_GESTURES TOGGLE_NATURAL_SCROLLING "
+      "TOGGLE_TAP_TO_CLICK LEFT_CLICK RIGHT_CLICK DOUBLE_CLICK DISABLED"
+  );
+}
+
+static void printGestureTypes() {
+  Serial.println(
+      "Types: SWIPE_UP SWIPE_DOWN SWIPE_LEFT SWIPE_RIGHT TAP "
+      "DOUBLE_TAP LONG_PRESS HOLD RELEASE PINCH_IN PINCH_OUT"
+  );
+}
+
+static void printGestureList() {
+  GestureConfiguration config = snapshotGestureConfig();
+  Serial.printf("Gesture mappings: %u\n", config.ruleCount);
+  for (uint8_t i = 0; i < config.ruleCount; i++) {
+    const GestureRule& rule = config.rules[i];
+    Serial.printf(
+        "  %u fingers type=%u direction=%u action=%u "
+        "modifiers=0x%02X key=0x%02X parameter=%u\n",
+        rule.fingers,
+        static_cast<unsigned>(rule.type),
+        static_cast<unsigned>(rule.direction),
+        static_cast<unsigned>(rule.action),
+        rule.modifiers,
+        rule.keyCode,
+        rule.parameter
+    );
+  }
+}
+
+static void printSettings() {
+  GestureConfiguration config = snapshotGestureConfig();
+  Serial.printf(
+      "Sensitivity=%.2f scrolling=%s natural=%s tapToClick=%s "
+      "gestures=%s swipeThreshold=%u pinchThreshold=%u holdMs=%u "
+      "doubleTapMs=%u\n",
+      SENSITIVITY,
+      (config.flags & ScrollingEnabled) ? "on" : "off",
+      (config.flags & NaturalScrolling) ? "on" : "off",
+      (config.flags & TapToClickEnabled) ? "on" : "off",
+      (config.flags & GestureEnabled) ? "on" : "off",
+      config.swipeThreshold,
+      config.pinchThreshold,
+      config.holdDurationMs,
+      config.doubleTapWindowMs
+  );
+}
+
+static void printStatus() {
+  NimBLEServer* server = mouse.getServer();
+  uint8_t maximumObserved = 0;
+  for (uint8_t fingers = 1; fingers <= MAX_FINGERS; fingers++) {
+    if (observedFingerMask & (1 << (fingers - 1))) {
+      maximumObserved = fingers;
+    }
+  }
+  Serial.printf(
+      "STATUS firmware=running HID=%s peer=%s activePeers=%u "
+      "maxObserved=%u debug=%s\n",
+      mouse.isConnected() ? "connected" : "disconnected",
+      mouse.isPaired() ? "identified" : "none",
+      server ? static_cast<unsigned>(server->getConnectedCount()) : 0,
+      maximumObserved,
+      gestureDebugEnabled ? "on" : "off"
+  );
+}
+
+static bool setSerialSetting(
+    String setting,
+    String value) {
+  GestureConfiguration config = snapshotGestureConfig();
+  setting.toUpperCase();
+  value.toUpperCase();
+
+  if (setting == "SENSITIVITY") {
+    const float sensitivity = value.toFloat();
+    if (sensitivity < 0.5f || sensitivity > 3.0f) return false;
+    SENSITIVITY = sensitivity;
+  } else if (setting == "SCROLLING") {
+    if (value != "ON" && value != "OFF") return false;
+    setGestureFlag(ScrollingEnabled, value == "ON");
+  } else if (setting == "NATURAL_SCROLLING") {
+    if (value != "ON" && value != "OFF") return false;
+    setGestureFlag(NaturalScrolling, value == "ON");
+  } else if (setting == "TAP_TO_CLICK") {
+    if (value != "ON" && value != "OFF") return false;
+    setGestureFlag(TapToClickEnabled, value == "ON");
+  } else if (setting == "GESTURES") {
+    if (value != "ON" && value != "OFF") return false;
+    setGestureFlag(GestureEnabled, value == "ON");
+  } else if (setting == "SWIPE_THRESHOLD") {
+    const uint16_t threshold = value.toInt();
+    if (threshold < 20 || threshold > 180) return false;
+    portENTER_CRITICAL(&gestureConfigMux);
+    activeGestureConfig.swipeThreshold = static_cast<uint8_t>(threshold);
+    gestureConfigGeneration++;
+    gestureCapabilitiesDirty = true;
+    portEXIT_CRITICAL(&gestureConfigMux);
+  } else if (setting == "PINCH_THRESHOLD") {
+    const uint16_t threshold = value.toInt();
+    if (threshold < 8 || threshold > 120) return false;
+    portENTER_CRITICAL(&gestureConfigMux);
+    activeGestureConfig.pinchThreshold = static_cast<uint8_t>(threshold);
+    gestureConfigGeneration++;
+    gestureCapabilitiesDirty = true;
+    portEXIT_CRITICAL(&gestureConfigMux);
+  } else if (setting == "HOLD_MS") {
+    const uint16_t duration = value.toInt();
+    if (duration < 200 || duration > 2000) return false;
+    portENTER_CRITICAL(&gestureConfigMux);
+    activeGestureConfig.holdDurationMs = duration;
+    gestureConfigGeneration++;
+    gestureCapabilitiesDirty = true;
+    portEXIT_CRITICAL(&gestureConfigMux);
+  } else if (setting == "DOUBLE_TAP_MS") {
+    const uint16_t duration = value.toInt();
+    if (duration < 200 || duration > 700) return false;
+    portENTER_CRITICAL(&gestureConfigMux);
+    activeGestureConfig.doubleTapWindowMs = duration;
+    gestureConfigGeneration++;
+    gestureCapabilitiesDirty = true;
+    portEXIT_CRITICAL(&gestureConfigMux);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+static void processSerialCommandLine(String command) {
+  command.trim();
+  if (command.length() == 0) return;
+
+  String parts[12];
+  const uint8_t count = splitSerialCommand(command, parts, 12);
+  if (count == 0) return;
+
+  if (count == 1 && parts[0] == "HELP") {
+    Serial.println("Commands:");
+    Serial.println("HELP");
+    Serial.println("STATUS");
+    Serial.println("GESTURE LIST|ACTIONS|TYPES|CAPS");
+    Serial.println("GESTURE SET <fingers> <gesture> <action>");
+    Serial.println("GESTURE CUSTOM <fingers> <gesture> <key>");
+    Serial.println("GESTURE ENABLE|DISABLE <fingers> <gesture>");
+    Serial.println("GESTURE TEST <action>");
+    Serial.println("GESTURE DEBUG ON|OFF");
+    Serial.println("GESTURE SAVE|LOAD|RESET");
+    Serial.println("SETTINGS LIST");
+    Serial.println("SETTINGS SET <name> <value>");
+    Serial.println("SETTINGS SAVE|RESET");
+  } else if (count == 1 && parts[0] == "STATUS") {
+    printStatus();
+  } else if (parts[0] == "GESTURE" && count >= 2) {
+    if (parts[1] == "LIST") printGestureList();
+    else if (parts[1] == "ACTIONS") printGestureActions();
+    else if (parts[1] == "TYPES") printGestureTypes();
+    else if (parts[1] == "CAPS") {
+      uint8_t maximumObserved = 0;
+      for (uint8_t fingers = 1; fingers <= MAX_FINGERS; fingers++) {
+        if (observedFingerMask & (1 << (fingers - 1))) {
+          maximumObserved = fingers;
+        }
+      }
+      Serial.printf(
+          "Gesture capabilities: driverMaxPoints=%u observedMask=0x%02X "
+          "maxObserved=%u\n",
+          GESTURE_DRIVER_MAX_POINTS,
+          observedFingerMask,
+          maximumObserved
+      );
+    } else if (parts[1] == "DEBUG" && count >= 3) {
+      gestureDebugEnabled = parts[2] == "ON";
+      Serial.printf(
+          "[GESTURE] Debug %s\n",
+          gestureDebugEnabled ? "enabled" : "disabled"
+      );
+    } else if (parts[1] == "SAVE") {
+      saveTrackpadConfiguration();
+    } else if (parts[1] == "LOAD") {
+      loadTrackpadConfiguration();
+      gestureConfigChanged = true;
+    } else if (parts[1] == "RESET") {
+      initializeDefaultGestureConfig();
+      gestureConfigGeneration++;
+      gestureConfigChanged = true;
+      gestureCapabilitiesDirty = true;
+      saveTrackpadConfiguration();
+    } else if (parts[1] == "TEST" && count >= 3) {
+      GestureRule rule = {};
+      String actionName = "";
+      for (uint8_t i = 2; i < count; i++) {
+        if (i > 2) actionName += "_";
+        actionName += parts[i];
+      }
+      if (parseSerialAction(actionName, rule)) {
+        const bool result = executeGestureAction(rule);
+        Serial.printf(
+            "[GESTURE TEST] action=%s result=%s\n",
+            actionName.c_str(),
+            result ? "sent" : "not-sent"
+        );
+      } else {
+        Serial.println("[GESTURE TEST] Unknown action");
+      }
+    } else if ((parts[1] == "SET" || parts[1] == "ENABLE" ||
+                parts[1] == "DISABLE") &&
+               count >= 4) {
+      const uint8_t fingers = parts[2].toInt();
+      const GestureType type = gestureTypeFromName(parts[3]);
+      GestureDirection direction =
+          gestureDirectionFromName(parts[3]);
+      if (fingers < 1 || fingers > MAX_FINGERS ||
+          type == static_cast<GestureType>(0)) {
+        Serial.println("[GESTURE] Invalid fingers or gesture type");
+        return;
+      }
+
+      GestureRule rule = {};
+      rule.fingers = fingers;
+      rule.type = type;
+      rule.direction = direction;
+
+      if (parts[1] == "DISABLE") {
+        rule.action = GestureAction::Disabled;
+      } else if (parts[1] == "ENABLE") {
+        rule.action = GestureAction::KeyboardShortcut;
+        if (count < 5) {
+          Serial.println("[GESTURE] ENABLE requires an action");
+          return;
+        }
+        String actionName = "";
+        for (uint8_t i = 4; i < count; i++) {
+          if (i > 4) actionName += "_";
+          actionName += parts[i];
+        }
+        if (!parseSerialAction(actionName, rule)) {
+          Serial.println("[GESTURE] Unknown action");
+          return;
+        }
+      } else {
+        if (count < 5) {
+          Serial.println("[GESTURE] SET requires an action");
+          return;
+        }
+        String actionName = "";
+        for (uint8_t i = 4; i < count; i++) {
+          if (i > 4) actionName += "_";
+          actionName += parts[i];
+        }
+        if (!parseSerialAction(actionName, rule)) {
+          Serial.println("[GESTURE] Unknown action");
+          return;
+        }
+      }
+
+      if (installSerialGestureMapping(
+              fingers, type, direction, rule)) {
+        saveTrackpadConfiguration();
+        Serial.println("[GESTURE] Mapping updated");
+      } else {
+        Serial.println("[GESTURE] Invalid or conflicting mapping");
+      }
+    } else if (parts[1] == "CUSTOM" && count >= 5) {
+      const uint8_t fingers = parts[2].toInt();
+      const GestureType type = gestureTypeFromName(parts[3]);
+      GestureDirection direction =
+          gestureDirectionFromName(parts[3]);
+      GestureRule rule = {};
+      rule.fingers = fingers;
+      rule.type = type;
+      rule.direction = direction;
+      rule.action = GestureAction::KeyboardShortcut;
+
+      rule.modifiers = 0;
+      rule.keyCode = 0;
+      for (uint8_t i = 4; i < count - 1; i++) {
+        if (parts[i] == "CTRL") rule.modifiers |= 0x01;
+        else if (parts[i] == "SHIFT") rule.modifiers |= 0x02;
+        else if (parts[i] == "ALT") rule.modifiers |= 0x04;
+        else if (parts[i] == "WIN" || parts[i] == "WINDOWS") {
+          rule.modifiers |= 0x08;
+        }
+      }
+
+      const String key = parts[count - 1];
+      if (key.length() == 1) {
+        const char c = key.charAt(0);
+        if (c >= 'A' && c <= 'Z') rule.keyCode = c - 'A' + 0x04;
+        else if (c >= '0' && c <= '9') {
+          rule.keyCode =
+              c == '0' ? 0x27 : static_cast<uint8_t>(c - '1' + 0x1E);
+        }
+      } else if (key == "ENTER") rule.keyCode = 0x28;
+      else if (key == "ESC") rule.keyCode = 0x29;
+      else if (key == "TAB") rule.keyCode = 0x2B;
+      else if (key == "SPACE") rule.keyCode = 0x2C;
+      else if (key == "MINUS") rule.keyCode = 0x2D;
+      else if (key == "EQUAL") rule.keyCode = 0x2E;
+      else if (key.length() >= 2 && key.charAt(0) == 'F') {
+        const uint8_t number = key.substring(1).toInt();
+        if (number >= 1 && number <= 12) {
+          rule.keyCode = static_cast<uint8_t>(0x39 + number);
+        }
+      }
+
+      if (rule.keyCode == 0 && rule.modifiers == 0) {
+        Serial.println("[GESTURE] Invalid custom key");
+        return;
+      }
+      if (installSerialGestureMapping(
+              fingers, type, direction, rule)) {
+        saveTrackpadConfiguration();
+        Serial.println("[GESTURE] Custom mapping updated");
+      } else {
+        Serial.println("[GESTURE] Invalid or conflicting mapping");
+      }
+    } else {
+      Serial.println("[GESTURE] Unknown gesture command");
+    }
+  } else if (parts[0] == "SETTINGS") {
+    if (count >= 2 && parts[1] == "LIST") printSettings();
+    else if (count >= 4 && parts[1] == "SET") {
+      if (setSerialSetting(parts[2], parts[3])) {
+        saveTrackpadConfiguration();
+        Serial.println("[SETTINGS] Value updated");
+      } else {
+        Serial.println("[SETTINGS] Invalid setting or value");
+      }
+    } else if (count >= 2 && parts[1] == "SAVE") {
+      saveTrackpadConfiguration();
+    } else if (count >= 2 && parts[1] == "RESET") {
+      SENSITIVITY = 1.4f;
+      initializeDefaultGestureConfig();
+      gestureConfigGeneration++;
+      gestureConfigChanged = true;
+      gestureCapabilitiesDirty = true;
+      saveTrackpadConfiguration();
+      Serial.println("[SETTINGS] Factory defaults restored");
+    } else {
+      Serial.println("[SETTINGS] Unknown settings command");
+    }
+  } else {
+    Serial.println("Unknown command. Send HELP.");
+  }
+}
+
+static void processSerialCommands() {
+  while (Serial.available()) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\r') continue;
+    if (c == '\n') {
+      processSerialCommandLine(serialCommandLine);
+      serialCommandLine = "";
+    } else if (serialCommandLine.length() < 240) {
+      serialCommandLine += c;
+    } else {
+      serialCommandLine = "";
+      Serial.println("[SERIAL] Command too long");
+    }
   }
 }
 
@@ -1214,6 +2147,9 @@ static void endGesture(
 
 void setup() {
   Serial.begin(115200);
+  Serial.println(
+      "[SERIAL] 115200 baud, newline line endings, send HELP"
+  );
 
   // INITIALIZE DISPLAY FIRST
   tft.init();
@@ -1224,7 +2160,7 @@ void setup() {
   mouse.setLogLevel(HIDLogLevel::Normal);
   mouse.enableKeyboard();
   mouse.enableConsumerControl();
-  initializeDefaultGestureConfig();
+  loadTrackpadConfiguration();
   Serial.println("[BLE DIAG] BEFORE mouse.begin()");
   mouse.begin();
   Serial.println("[BLE DIAG] AFTER mouse.begin()");
@@ -1300,6 +2236,7 @@ void setup() {
 }
 
 void loop() {
+  processSerialCommands();
   uint32_t now = millis();
   logBluetoothDiagnostics(now);
 
@@ -1331,6 +2268,7 @@ void loop() {
 
   const GestureConfiguration gestureConfig = snapshotGestureConfig();
   resolvePendingMultiTap(now, gestureConfig);
+  resolvePendingSingleTap(now, gestureConfig);
   if (n >= 2) {
     updateObservedFingerCount(static_cast<uint8_t>(n));
     updateGestureTracking(
@@ -1353,6 +2291,14 @@ void loop() {
   if (n > 0) {
     cx /= n;
     cy /= n;
+  }
+
+  if (gestureDebugEnabled && n != prevCount) {
+    Serial.printf(
+        "[GESTURE DEBUG] Touch count changed: %d -> %d\n",
+        prevCount,
+        n
+    );
   }
 
   // 1. Erase previous circles and decay trail
@@ -1407,7 +2353,10 @@ void loop() {
       // Double tap and hold = drag
       if (n == 1 &&
           lastTapMs &&
-          (now - lastTapMs) <= DOUBLE_TAP_MS) {
+          (now - lastTapMs) <= DOUBLE_TAP_MS &&
+          findGestureRule(
+              gestureConfig, 1, GestureType::DoubleTap
+          ) == nullptr) {
 
         dragging = true;
         modeText = "Drag";
