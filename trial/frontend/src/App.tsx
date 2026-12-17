@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 import {
@@ -61,7 +61,6 @@ function App() {
   const wasConnectedRef = useRef(false)
   const automaticReconnectAttemptedRef = useRef(false)
   const automaticReconnectPendingRef = useRef(false)
-  const syncedGestureConfigurationRef = useRef('')
 
   const [device, setDevice] = useState<TrackpadDevice | null>(null)
   const [connectionAction, setConnectionAction] =
@@ -424,73 +423,26 @@ function App() {
   const primaryGesture = activeGestureProfile.mappings.find(
     (mapping) => mapping.enabled
   )
-  const encodedGestureConfiguration = useMemo(
-    () =>
-      activeGestureProfile
-        ? encodeGestureConfiguration(activeGestureProfile)
-        : null,
-    [activeGestureProfile]
-  )
-  const gestureConfigurationFingerprint = encodedGestureConfiguration
-    ? Array.from(encodedGestureConfiguration).join(',')
-    : ''
-  const connectedDeviceId = connectedDevice?.id
-  const connectedDeviceName = connectedDevice?.name ?? 'Unknown Trackpad'
-  const gestureConfigurationSupported =
-    connectedDevice?.gestureConfigurationSupported ?? false
+  const [applyingProfile, setApplyingProfile] = useState(false)
 
-  useEffect(() => {
-    if (!connectedDeviceId || !encodedGestureConfiguration) {
-      syncedGestureConfigurationRef.current = ''
-      return
+  async function applyGestureProfile() {
+    if (!isDeviceConnected() || applyingProfile) return
+    setApplyingProfile(true)
+    setConnectionError('')
+    setConnectionDiagnostic('')
+    try {
+      const result = await updateDeviceGestureConfiguration(
+        encodeGestureConfiguration(activeGestureProfile)
+      )
+      setConnectionDiagnostic(result.status === 'written'
+        ? 'Gesture profile applied to ESP32.'
+        : 'Firmware does not support gesture configuration.')
+    } catch (error) {
+      setConnectionError(error instanceof Error ? error.message : 'Unable to apply gesture profile.')
+    } finally {
+      setApplyingProfile(false)
     }
-
-    if (!gestureConfigurationSupported) return
-
-    const configurationKey =
-      `${connectedDeviceId}:${gestureConfigurationFingerprint}`
-    if (syncedGestureConfigurationRef.current === configurationKey) return
-
-    let active = true
-    const timeoutId = setTimeout(() => {
-      void updateDeviceGestureConfiguration(encodedGestureConfiguration)
-        .then((result) => {
-          if (!active) return
-          if (result.status === 'unsupported') {
-            setConnectionDiagnostic(
-              'This firmware does not expose configurable gestures.'
-            )
-            return
-          }
-          syncedGestureConfigurationRef.current = configurationKey
-          setConnectionDiagnostic('')
-        })
-        .catch((error: unknown) => {
-          if (!active || !isDeviceConnected()) return
-          logBluetoothDiagnosticError(
-            'Gesture configuration sync failed',
-            error,
-            { deviceName: connectedDeviceName }
-          )
-          setConnectionError(
-            `Unable to sync gesture settings: ${
-              error instanceof Error ? error.message : 'Unknown GATT error.'
-            }`
-          )
-        })
-    }, 350)
-
-    return () => {
-      active = false
-      clearTimeout(timeoutId)
-    }
-  }, [
-    connectedDeviceId,
-    connectedDeviceName,
-    gestureConfigurationSupported,
-    encodedGestureConfiguration,
-    gestureConfigurationFingerprint,
-  ])
+  }
 
   const chromeGattStatus = connectedDevice
     ? 'Connected'
@@ -819,7 +771,7 @@ function App() {
               </div>
 
               <p className="panel-description">
-                Adjust pointer speed, tapping, and scrolling preferences.
+                Adjust pointer speed and scrolling preferences.
               </p>
 
               <div className="control-group">
@@ -852,29 +804,8 @@ function App() {
                 <p className="panel-description">
                   {connectedDevice
                     ? `ESP32 sensitivity: ${connectedDevice.sensitivity.toFixed(2)} (0.5–3.0)`
-                    : 'Changes are saved locally and sync when connected.'}
+                    : 'Connect the device to change its sensitivity.'}
                 </p>
-              </div>
-
-              <div className="toggle-control">
-                <div>
-                  <strong>Tap to Click</strong>
-                  <span>Tap the touchpad surface to register a click.</span>
-                </div>
-
-                <label className="switch">
-                  <input
-                    type="checkbox"
-                    checked={activeGestureProfile.tapToClick}
-                    onChange={(event) =>
-                      updateActiveGestureProfile((profile) => ({
-                        ...profile,
-                        tapToClick: event.target.checked,
-                      }))
-                    }
-                  />
-                  <span className="switch-slider" />
-                </label>
               </div>
 
               <div className="toggle-control">
@@ -950,6 +881,15 @@ function App() {
           </div>
         )}
 
+        {(activePage === 'Gestures' || activePage === 'General Settings') && (
+          <section className="panel">
+            <p>Gesture and scrolling settings are browser drafts. Apply explicitly to replace the device configuration.</p>
+            <button className="primary-button" disabled={!connectedDevice?.gestureConfigurationSupported || applyingProfile} onClick={applyGestureProfile}>
+              {applyingProfile ? 'Applying…' : 'Apply profile to ESP32'}
+            </button>
+          </section>
+        )}
+
         {activePage === 'Gestures' && (
           <GestureSettings
             profiles={settings.gestureProfiles}
@@ -974,8 +914,7 @@ function App() {
 
         <footer className="app-footer">
           Gesture profiles and pointer sensitivity are saved in this browser.
-          Gesture profiles sync over the companion GATT connection when
-          supported firmware is connected. Build 0.1.0
+          Gesture profiles are sent only when Apply profile to ESP32 is selected. Build 0.1.0
         </footer>
       </main>
     </div>
