@@ -16,8 +16,8 @@ import {
 } from './bluetooth'
 
 import type { TrackpadGattSession } from './bluetooth'
-import type { GestureConfigWriteResult } from '../types/gestures'
-import { decodeGestureCapabilities } from './gestureProtocol'
+import type { GestureConfigWriteResult, GestureProfile } from '../types/gestures'
+import { decodeGestureCapabilities, decodeGestureConfiguration } from './gestureProtocol'
 
 export type TrackpadDisconnectReason = 'intentional' | 'unexpected'
 export type TrackpadReconnectResult =
@@ -801,10 +801,17 @@ export function updateDeviceGestureConfiguration(
         'The trackpad disconnected before gesture settings were synced.'
       )
     }
+    await waitForSensitivityWrites()
+    await readSessionConfiguration(session)
     const generation = await writeGestureConfiguration(
       characteristic,
       configurationCopy
     )
+    const actual = await readSessionConfiguration(session)
+    decodeGestureConfiguration(actual)
+    if (actual.byteLength !== configurationCopy.length || configurationCopy.some((byte, i) => byte !== actual.getUint8(i))) {
+      throw new Error('Trackpad readback does not match the requested configuration.')
+    }
     if (
       connectedSession === session &&
       currentDevice?.gestureCapabilities
@@ -824,4 +831,18 @@ export function updateDeviceGestureConfiguration(
     () => undefined
   )
   return write
+}
+
+async function readSessionConfiguration(session: TrackpadGattSession): Promise<DataView> {
+  const service = await session.device.gatt!.getPrimaryService('12345678-1234-1234-1234-1234567890ab')
+  const characteristic = await service.getCharacteristic('12345678-1234-1234-1234-1234567890b0')
+  const value = await characteristic.readValue()
+  if (connectedSession !== session || !isTrackpadConnected(session.device)) throw new Error('Trackpad disconnected during readback.')
+  return value
+}
+
+export async function readDeviceGestureConfiguration(): Promise<GestureProfile> {
+  const session = connectedSession
+  if (!session || !isTrackpadConnected(session.device)) throw new Error('Connect the trackpad first.')
+  return decodeGestureConfiguration(await readSessionConfiguration(session))
 }
