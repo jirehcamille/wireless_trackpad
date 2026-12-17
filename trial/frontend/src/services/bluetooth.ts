@@ -544,6 +544,52 @@ export async function connectToTrackpad(
   return initializeTrackpadConnection(device, signal)
 }
 
+type AdvertisementDevice = BluetoothDevice & {
+  watchAdvertisements?: (options?: { signal?: AbortSignal }) => Promise<void>
+}
+
+async function rediscoverAuthorizedDevice(
+  device: BluetoothDevice,
+  signal?: AbortSignal
+): Promise<void> {
+  throwIfAborted(signal)
+  const target = device as AdvertisementDevice
+  if (typeof target.watchAdvertisements !== 'function') {
+    logBluetoothDiagnostic('Advertisement watching unsupported; trying direct GATT')
+    return
+  }
+
+  const controller = new AbortController()
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  let onAdvertisement: () => void = () => undefined
+  let onAbort: () => void = () => undefined
+  try {
+    await new Promise<void>((resolve, reject) => {
+      onAdvertisement = () => resolve()
+      onAbort = () => reject(new DOMException('Reconnect cancelled', 'AbortError'))
+      device.addEventListener('advertisementreceived', onAdvertisement)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      timeout = setTimeout(() => reject(new Error('Advertisement wait timed out')), 5000)
+      if (signal?.aborted) {
+        onAbort()
+        return
+      }
+      void target.watchAdvertisements!({ signal: controller.signal }).catch(reject)
+    })
+    logBluetoothDiagnostic('Authorized trackpad advertisement received')
+  } catch (error) {
+    throwIfAborted(signal)
+    logBluetoothDiagnostic('Advertisement rediscovery unavailable; trying direct GATT', {
+      error: errorMessage(error),
+    })
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout)
+    device.removeEventListener('advertisementreceived', onAdvertisement)
+    signal?.removeEventListener('abort', onAbort)
+    controller.abort()
+  }
+}
+
 /**
  * Reconnect to an already authorized device using the shared GATT setup.
  */
@@ -560,7 +606,21 @@ export async function reconnectToTrackpad(
   logBluetoothDiagnostic('Reconnecting to authorized Bluetooth device', {
     deviceName: device.name ?? 'Unknown Trackpad',
   })
-  return initializeTrackpadConnection(device, signal)
+  await rediscoverAuthorizedDevice(device, signal)
+  try {
+    return await initializeTrackpadConnection(device, signal)
+  } catch (error) {
+    throwIfAborted(signal)
+    if (!(error instanceof DOMException && error.name === 'NetworkError')) {
+      throw error
+    }
+    logBluetoothDiagnostic('Automatic GATT network failure; retrying once', {
+      error: errorMessage(error),
+    })
+    await rediscoverAuthorizedDevice(device, signal)
+    throwIfAborted(signal)
+    return initializeTrackpadConnection(device, signal)
+  }
 }
 
 export async function writeSensitivity(
