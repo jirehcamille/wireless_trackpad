@@ -1,4 +1,5 @@
 import type {
+  FingerCount,
   GestureAction,
   GestureCapabilities,
   GestureDirection,
@@ -62,6 +63,8 @@ export const SHORTCUT_KEYS = [
   { label: 'Backspace', code: 0x2a },
   { label: 'Tab', code: 0x2b },
   { label: 'Space', code: 0x2c },
+  { label: '-', code: 0x2d },
+  { label: '=', code: 0x2e },
   { label: 'F1', code: 0x3a },
   { label: 'F2', code: 0x3b },
   { label: 'F3', code: 0x3c },
@@ -478,7 +481,7 @@ function validateProfile(profile: GestureProfile): void {
   const keys = new Set<string>()
   for (const mapping of profile.mappings) {
     if (
-      ![1, 2, 3, 4, 5].includes(mapping.fingers) ||
+      ![1, 2].includes(mapping.fingers) ||
       !(mapping.type in TYPE_CODES)
     ) {
       throw new Error('The gesture mapping contains an unsupported gesture.')
@@ -649,7 +652,7 @@ export function createGestureMapping(
   return {
     id,
     enabled: action.kind !== 'disabled',
-    fingers: 3,
+    fingers: 2,
     type,
     direction: type === 'swipe' ? 'up' : null,
     action,
@@ -702,4 +705,43 @@ export function optionIdForAction(action: GestureAction): string {
       (option) => JSON.stringify(option.action) === JSON.stringify(action)
     )?.id ?? (action.kind === 'disabled' ? 'disabled' : 'custom')
   )
+}
+
+export function decodeGestureConfiguration(value: DataView): GestureProfile {
+  const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  if (bytes.length < 13 || bytes[0] !== 0x57 || bytes[1] !== 0x54 || bytes[2] !== 1 ||
+      bytes[10] > 32 || bytes.length !== 13 + bytes[10] * 8 ||
+      crc16Ccitt(bytes.subarray(0, -2)) !== value.getUint16(bytes.length - 2, true)) {
+    throw new Error('Invalid trackpad configuration snapshot.')
+  }
+  const flag = (bit: number) => Boolean(bytes[3] & bit)
+  const mappings: GestureMapping[] = []
+  for (let i = 0; i < bytes[10]; i++) {
+    const o = 11 + i * 8
+    const type = (Object.keys(TYPE_CODES) as GestureType[]).find(t => TYPE_CODES[t] === bytes[o + 1])
+    const direction = (Object.keys(DIRECTION_CODES) as GestureDirection[]).find(d => DIRECTION_CODES[d] === bytes[o + 2])
+    if (!type || ![1, 2].includes(bytes[o]) || (bytes[o + 2] !== 0 && !direction)) throw new Error('Unsupported gesture snapshot.')
+    const code = bytes[o + 3]
+    const parameter = value.getUint16(o + 6, true)
+    let action: GestureAction
+    if (code === 0) action = { kind: 'disabled' }
+    else if (code === 1) action = { kind: 'keyboard', modifiers: bytes[o + 4], keyCode: bytes[o + 5] }
+    else if (code === 2) action = { kind: 'consumer', usageCode: parameter }
+    else {
+      const operation = (Object.keys(TRACKPAD_ACTION_CODES) as TrackpadAction[]).find(k => TRACKPAD_ACTION_CODES[k] === code)
+      if (!operation) throw new Error('Unsupported gesture action.')
+      action = operation === 'set-sensitivity' ? { kind: 'trackpad', operation, value: parameter / 1000 } : { kind: 'trackpad', operation }
+    }
+    mappings.push({ id: 'device-' + i, fingers: bytes[o] as FingerCount, type, direction: direction ?? null, enabled: code !== 0, action })
+  }
+  const profile: GestureProfile = {
+    id: 'device-current', name: 'Trackpad configuration',
+    enabled: flag(FLAG_BITS.enabled), scrollingEnabled: flag(FLAG_BITS.scrollingEnabled),
+    naturalScrolling: flag(FLAG_BITS.naturalScrolling), tapToClick: flag(FLAG_BITS.tapToClick),
+    categories: { swipes: flag(FLAG_BITS.swipes), taps: flag(FLAG_BITS.taps), holds: flag(FLAG_BITS.holds), pinches: flag(FLAG_BITS.pinches) },
+    swipeThreshold: bytes[4], pinchThreshold: bytes[5],
+    holdDurationMs: value.getUint16(6, true), doubleTapWindowMs: value.getUint16(8, true), mappings,
+  }
+  validateProfile(profile)
+  return profile
 }
