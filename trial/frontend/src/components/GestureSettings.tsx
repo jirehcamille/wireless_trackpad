@@ -242,8 +242,7 @@ export function GestureSettings({
           <div>
             <h2>Gesture profiles</h2>
             <p className="panel-description">
-              Profiles are saved in this browser and sent to the ESP32 when it
-              connects.
+              Profiles are stored in this browser. Select Save Changes to transfer the active profile to your trackpad.
             </p>
           </div>
           <div className="gesture-profile-actions">
