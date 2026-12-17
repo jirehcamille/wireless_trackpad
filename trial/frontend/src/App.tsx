@@ -435,10 +435,10 @@ function App() {
         encodeGestureConfiguration(activeGestureProfile)
       )
       setConnectionDiagnostic(result.status === 'written'
-        ? 'Gesture profile applied to ESP32.'
+        ? 'Changes saved to your trackpad.'
         : 'Firmware does not support gesture configuration.')
     } catch (error) {
-      setConnectionError(error instanceof Error ? error.message : 'Unable to apply gesture profile.')
+      setConnectionError(error instanceof Error ? error.message : 'Unable to save changes to your trackpad.')
     } finally {
       setApplyingProfile(false)
     }
@@ -883,9 +883,9 @@ function App() {
 
         {(activePage === 'Gestures' || activePage === 'General Settings') && (
           <section className="panel">
-            <p>Gesture and scrolling settings are browser drafts. Apply explicitly to replace the device configuration.</p>
+            <p>Customize your gesture and scrolling settings, then select Save Changes to save them to your trackpad.</p>
             <button className="primary-button" disabled={!connectedDevice?.gestureConfigurationSupported || applyingProfile} onClick={applyGestureProfile}>
-              {applyingProfile ? 'Applying…' : 'Apply profile to ESP32'}
+              {applyingProfile ? 'Saving…' : 'Save Changes'}
             </button>
           </section>
         )}
@@ -914,7 +914,7 @@ function App() {
 
         <footer className="app-footer">
           Gesture profiles and pointer sensitivity are saved in this browser.
-          Gesture profiles are sent only when Apply profile to ESP32 is selected. Build 0.1.0
+          Gesture settings are transferred to your trackpad only when Save Changes is selected. Build 0.1.0
         </footer>
       </main>
     </div>
