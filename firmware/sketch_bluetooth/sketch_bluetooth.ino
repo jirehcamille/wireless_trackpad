@@ -20,6 +20,8 @@ static constexpr uint32_t BLE_DIAGNOSTIC_INTERVAL_MS = 250;
 static constexpr int PIN_BTN_LEFT = 35;
 static constexpr int PIN_BTN_RIGHT = 13;
 static constexpr int DEBOUNCE_MS = 20;
+// Enable only after physical buttons are wired, including GPIO35 external pull-up.
+static constexpr bool PHYSICAL_BUTTONS_ENABLED = false;
 
 // ------------------------------ Tuning -----------------------------------
 static volatile float SENSITIVITY = 1.4f;
@@ -2182,8 +2184,8 @@ void loop() {
   uint32_t now = millis();
   logBluetoothDiagnostics(now);
 
-  bool leftChanged = pollButton(btnLeft, now);
-  bool rightChanged = pollButton(btnRight, now);
+  bool leftChanged = PHYSICAL_BUTTONS_ENABLED && pollButton(btnLeft, now);
+  bool rightChanged = PHYSICAL_BUTTONS_ENABLED && pollButton(btnRight, now);
   bool btnChanged = leftChanged || rightChanged;
   static bool buttonsWerePaired = false;
   const bool buttonsPaired = mouse.isPaired();
