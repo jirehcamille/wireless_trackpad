@@ -189,7 +189,7 @@ export function GestureSettings({
             <p className="panel-description">
               The driver can read up to {capabilities?.driverMaximumPoints ?? 2}{' '}
               touch points. The fitted controller is not identified, so only
-              counts seen in a live touch are verified for this device.
+              the live observation counters may be incomplete. Both one- and two-finger gestures are supported.
             </p>
           </div>
           <span
@@ -215,7 +215,7 @@ export function GestureSettings({
             </span>
           </div>
           <div>
-            <strong>Not yet verified</strong>
+            <strong>Not reported in live counters</strong>
             <span>
               {FINGER_COUNTS.filter(
                 (count) => !observedFingerCount(capabilities, count)
@@ -504,7 +504,7 @@ export function GestureSettings({
                       fingerObserved ? 'capability-tag-ready' : ''
                     }`}
                   >
-                    {fingerObserved ? 'Observed' : 'Not verified'}
+                    {fingerObserved ? 'Observed' : 'Not reported'}
                   </span>
                   <button
                     className="text-button"
@@ -538,7 +538,7 @@ export function GestureSettings({
                           {count} fingers
                           {observedFingerCount(capabilities, count)
                             ? ' · observed'
-                            : ' · unverified'}
+                            : ' · not reported'}
                         </option>
                       ))}
                     </select>
