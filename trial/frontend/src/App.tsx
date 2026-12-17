@@ -435,21 +435,23 @@ function App() {
     (mapping) => mapping.enabled
   )
   const [applyingProfile, setApplyingProfile] = useState(false)
+  const [saveFeedback, setSaveFeedback] = useState('')
 
   async function applyGestureProfile() {
     if (!isDeviceConnected() || applyingProfile || !configurationReady) return
     setApplyingProfile(true)
+    setSaveFeedback('Saving changes…')
     setConnectionError('')
     setConnectionDiagnostic('')
     try {
       const result = await updateDeviceGestureConfiguration(
         encodeGestureConfiguration(activeGestureProfile)
       )
-      setConnectionDiagnostic(result.status === 'written'
+      setSaveFeedback(result.status === 'written'
         ? 'Changes saved to your trackpad.'
         : 'Firmware does not support gesture configuration.')
     } catch (error) {
-      setConnectionError(error instanceof Error ? error.message : 'Unable to save changes to your trackpad.')
+      setSaveFeedback(error instanceof Error ? `Save failed: ${error.message}` : 'Unable to save changes to your trackpad.')
     } finally {
       setApplyingProfile(false)
     }
@@ -898,6 +900,7 @@ function App() {
             <button className="primary-button" disabled={!connectedDevice?.gestureConfigurationSupported || applyingProfile || !configurationReady} onClick={applyGestureProfile}>
               {applyingProfile ? 'Saving…' : 'Save Changes'}
             </button>
+            <p role="status" aria-live="polite">{saveFeedback}</p>
           </section>
         )}
 
