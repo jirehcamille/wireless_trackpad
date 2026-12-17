@@ -732,6 +732,23 @@ public:
 
 static GestureConfigurationCallback gestureConfigurationCallback;
 
+class GestureReadbackCallback : public NimBLECharacteristicCallbacks {
+public:
+  void onRead(NimBLECharacteristic* characteristic,
+              NimBLEConnInfo& connInfo) override {
+    (void)connInfo;
+    std::string encoded;
+    if (encodeGestureConfiguration(snapshotGestureConfig(), encoded)) {
+      characteristic->setValue(encoded);
+    } else {
+      characteristic->setValue(std::string());
+    }
+  }
+};
+
+static GestureReadbackCallback gestureReadbackCallback;
+
+
 static void updateGestureCapabilities() {
   if (!gestureCapabilitiesCharacteristic) return;
 
@@ -2118,6 +2135,15 @@ void setup() {
     gestureConfigurationCharacteristic->setCallbacks(
         &gestureConfigurationCallback
     );
+  }
+  NimBLECharacteristic* readbackCharacteristic =
+      trackpadService ? trackpadService->getCharacteristic(
+          "12345678-1234-1234-1234-1234567890B0") : nullptr;
+  if (readbackCharacteristic) {
+    readbackCharacteristic->setCallbacks(&gestureReadbackCallback);
+    Serial.println("[GESTURE] Configuration readback ready");
+  } else {
+    Serial.println("[GESTURE] Configuration readback unavailable");
   }
   updateGestureCapabilities();
 
