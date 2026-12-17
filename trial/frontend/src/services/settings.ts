@@ -72,8 +72,14 @@ export function createDefaultGestureProfile(
       mapping('default-3-down', 3, 'down', keyboard(0x08, 0x07)),
       mapping('default-3-left', 3, 'left', keyboard(0x09, 0x50)),
       mapping('default-3-right', 3, 'right', keyboard(0x09, 0x4f)),
-      mapping('default-4-left', 4, 'left', keyboard(0x09, 0x50)),
-      mapping('default-4-right', 4, 'right', keyboard(0x09, 0x4f)),
+      { id: 'default-2-pinch-in', enabled: true, fingers: 2, type: 'pinch-in', direction: null, action: keyboard(0x01, 0x2d) },
+      { id: 'default-2-pinch-out', enabled: true, fingers: 2, type: 'pinch-out', direction: null, action: keyboard(0x01, 0x2e) },
+      { id: 'default-3-tap', enabled: true, fingers: 3, type: 'tap', direction: null, action: keyboard(0, 0x46) },
+      mapping('default-4-up', 4, 'up', { kind: 'consumer', usageCode: 233 }),
+      mapping('default-4-down', 4, 'down', { kind: 'consumer', usageCode: 234 }),
+      mapping('default-4-left', 4, 'left', { kind: 'consumer', usageCode: 182 }),
+      mapping('default-4-right', 4, 'right', { kind: 'consumer', usageCode: 181 }),
+      { id: 'default-4-tap', enabled: true, fingers: 4, type: 'tap', direction: null, action: { kind: 'consumer', usageCode: 205 } },
     ],
   }
 }
@@ -206,9 +212,8 @@ function migrateLegacySettings(
     fourFingerMappings.forEach((item) => {
       item.enabled = false
     })
-    profile.mappings.push(
-      mapping('migrated-4-up', 4, 'up', keyboard(0x08, 0x2b))
-    )
+    const up = fourFingerMappings.find((item) => item.direction === 'up')
+    if (up) { up.enabled = true; up.action = keyboard(0x08, 0x2b) }
   }
 
   if (typeof parsed.pointerSpeed === 'number') {
