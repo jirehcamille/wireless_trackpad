@@ -38,7 +38,7 @@ interface GestureSettingsProps {
 const ACTION_CATEGORIES = Array.from(
   new Set(GESTURE_ACTIONS.map((option) => option.category))
 )
-const FINGER_COUNTS: FingerCount[] = [1, 2, 3, 4, 5]
+const FINGER_COUNTS: FingerCount[] = [1, 2]
 const GESTURE_TYPES = Object.keys(GESTURE_TYPE_LABELS) as GestureType[]
 
 function gestureKey(mapping: GestureMapping): string {
@@ -144,7 +144,7 @@ export function GestureSettings({
     const next: GestureMapping = {
       id: `gesture-${Date.now()}-${Math.random().toString(16).slice(2)}`,
       enabled: false,
-      fingers: 3,
+      fingers: 2,
       type: 'swipe',
       direction: 'up',
       action: { kind: 'disabled' },
@@ -187,7 +187,7 @@ export function GestureSettings({
           <div>
             <h2>Gesture hardware</h2>
             <p className="panel-description">
-              The driver can read up to {capabilities?.driverMaximumPoints ?? 5}{' '}
+              The driver can read up to {capabilities?.driverMaximumPoints ?? 2}{' '}
               touch points. The fitted controller is not identified, so only
               counts seen in a live touch are verified for this device.
             </p>
@@ -226,9 +226,7 @@ export function GestureSettings({
           </div>
         </div>
         <p className="gesture-hardware-note">
-          Unverified counts remain selectable but may not be reported by the
-          physical touch controller. Five-finger gestures are conditional, not
-          guaranteed.
+          Only one- and two-finger gestures are supported by this trackpad.
         </p>
         {capabilitiesError && (
           <p className="gesture-conflict" role="alert">
