@@ -213,6 +213,96 @@
   font-size: 11px;
 }
 
+.sidebar-battery {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #e3d8e8;
+  font-size: 11px;
+}
+
+.battery-status {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) minmax(70px, 110px);
+  align-items: center;
+  gap: 7px 10px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.battery-status > svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.battery-status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.battery-status-copy strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.battery-status-copy span,
+.battery-status small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.battery-meter {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--border);
+}
+
+.battery-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--success);
+  transition: width 180ms ease;
+}
+
+.battery-status.battery-low .battery-meter > span {
+  background: #d88a17;
+}
+
+.battery-status.battery-low .battery-status-copy strong {
+  color: #b66c00;
+}
+
+.battery-status small {
+  grid-column: 2 / -1;
+  line-height: 1.4;
+}
+
+.battery-status.compact {
+  display: flex;
+  gap: 7px;
+}
+
+.battery-status.compact > svg {
+  width: 17px;
+  height: 17px;
+}
+
+.battery-status.compact .battery-status-copy strong {
+  color: #fff;
+  font-size: 11px;
+}
+
 .app .main-content {
   min-height: 100vh;
   padding: 22px 26px 18px;
@@ -1054,6 +1144,26 @@
     height: 26px;
   }
   .app .sidebar-device {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    gap: 7px 9px;
+    margin-top: 8px;
+    padding: 8px 4px 0;
+  }
+
+  .app .sidebar-device > svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .sidebar-battery {
+    grid-column: 3;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+
+  .app .sidebar-battery > span,
+  .app-version {
     display: none;
   }
 

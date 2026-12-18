@@ -174,6 +174,68 @@ function PreferenceToggle({
   )
 }
 
+function BatteryStatus({
+  percentage,
+  charging,
+  connected,
+  error,
+  compact = false,
+}: {
+  percentage: number | null
+  charging: boolean | null
+  connected: boolean
+  error?: string | null
+  compact?: boolean
+}) {
+  const value = connected
+    ? percentage === null
+      ? 'Unavailable'
+      : `${percentage}%`
+    : compact
+      ? '—'
+      : 'Unavailable'
+  const levelClass =
+    percentage !== null && percentage <= 20 ? 'battery-low' : ''
+  const chargeStatus = !connected
+    ? 'Connect to read battery status'
+    : charging === true
+      ? 'Charging'
+      : charging === false
+        ? 'Not charging'
+        : 'Charging status unavailable'
+
+  return (
+    <div
+      className={`battery-status ${compact ? 'compact' : ''} ${levelClass}`}
+      role="group"
+      aria-label={`Battery status: ${value}`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+        <rect x="3" y="7" width="17" height="10" rx="2" />
+        <path d="M22 10v4" />
+        {charging && <path d="M12 8.5 9.5 12h2l-.5 3.5 3-4h-2l.5-3Z" />}
+      </svg>
+      <div className="battery-status-copy">
+        <strong>{value}</strong>
+        {!compact && <span>{chargeStatus}</span>}
+      </div>
+      {!compact && percentage !== null && (
+        <div
+          className="battery-meter"
+          role="progressbar"
+          aria-label="Battery level"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percentage}
+        >
+          <span style={{ width: `${percentage}%` }} />
+        </div>
+      )}
+      {!compact && error && <small>{error}</small>}
+    </div>
+  )
+}
+
 function loadAppPreferences(): AppPreferences {
   try {
     const saved = localStorage.getItem(APP_PREFERENCES_KEY)
@@ -724,6 +786,15 @@ function App() {
               {connectedDevice ? 'Connected' : chromeGattStatus}
             </span>
           </div>
+          <div className="sidebar-battery">
+            <span>Battery</span>
+            <BatteryStatus
+              percentage={batteryPercentage}
+              charging={connectedDevice?.battery.charging ?? null}
+              connected={connectedDevice !== null}
+              compact
+            />
+          </div>
           <span className="app-version">v1.0.0</span>
         </div>
       </aside>
@@ -796,11 +867,12 @@ function App() {
                   </div>
                   <div className="device-status-row">
                     <span>Battery</span>
-                    <strong>
-                      {batteryPercentage === null
-                        ? 'Unavailable'
-                        : `${batteryPercentage}% · firmware-reported`}
-                    </strong>
+                    <BatteryStatus
+                      percentage={batteryPercentage}
+                      charging={connectedDevice?.battery.charging ?? null}
+                      connected={connectedDevice !== null}
+                      error={connectedDevice?.batteryError}
+                    />
                   </div>
                   <div className="device-status-row">
                     <span>Maximum Touch Points</span>
