@@ -94,14 +94,6 @@ const ICON_PATHS: Record<IconName, string> = {
   bluetooth: 'm7 7 10 10-5 5V2l5 5L7 17',
 }
 
-const NAV_ICON_FILES: Record<NavIconName, string> = {
-  overview: '/icons/overview.png',
-  pointer: '/icons/point-click.png',
-  scroll: '/icons/scroll-zoom.png',
-  gestures: '/icons/gestures.png',
-  settings: '/icons/settings.png',
-  help: '/icons/help.png',
-}
 
 function Icon({ name }: { name: IconName }) {
   return (
@@ -137,7 +129,7 @@ function NavButton({
       aria-current={activePage === page ? 'page' : undefined}
     >
       <span className="nav-icon">
-        <img src={NAV_ICON_FILES[icon]} alt="" />
+        <Icon name={icon} />
       </span>
       {page}
     </button>
