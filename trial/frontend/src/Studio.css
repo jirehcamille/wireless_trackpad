@@ -1322,3 +1322,6 @@
   .app .gesture-capability-summary, .app .gesture-threshold-grid, .app .gesture-category-grid, .app .gesture-mapping-fields { grid-template-columns: minmax(0, 1fr); }
   .overview-connect-action .primary-button { width: 100%; min-width: 0; }
 }
+
+/* Separate the apply action from the preceding settings panel. */
+.app .page-actions { margin-top: 24px; margin-bottom: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
