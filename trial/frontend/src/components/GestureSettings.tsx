@@ -187,9 +187,7 @@ export function GestureSettings({
           <div>
             <h2>Gesture hardware</h2>
             <p className="panel-description">
-              The driver can read up to {capabilities?.driverMaximumPoints ?? 2}{' '}
-              touch points. The fitted controller is not identified, so only
-              the live observation counters may be incomplete. Both one- and two-finger gestures are supported.
+              {capabilities ? `Driver reports up to ${capabilities.driverMaximumPoints} touch points.` : 'Connect to read touch capabilities.'} Live observations may be incomplete.
             </p>
           </div>
           <span
@@ -226,7 +224,7 @@ export function GestureSettings({
           </div>
         </div>
         <p className="gesture-hardware-note">
-          Only one- and two-finger gestures are supported by this trackpad.
+          This editor currently offers one- and two-finger mappings.
         </p>
         {capabilitiesError && (
           <p className="gesture-conflict" role="alert">
@@ -240,7 +238,7 @@ export function GestureSettings({
           <div>
             <h2>Gesture profiles</h2>
             <p className="panel-description">
-              Profiles are stored in this browser. Select Save Changes to transfer the active profile to your trackpad.
+              Profiles are stored in this browser. Select Apply gesture settings to transfer the active profile to your trackpad.
             </p>
           </div>
           <div className="gesture-profile-actions">
@@ -260,7 +258,7 @@ export function GestureSettings({
             </button>
             <button
               className="secondary-button"
-              onClick={onDeleteProfile}
+              onClick={() => { if (window.confirm('Delete this gesture profile?')) onDeleteProfile() }}
               disabled={profiles.length < 2}
             >
               Delete
@@ -280,7 +278,7 @@ export function GestureSettings({
         </label>
 
         <div className="gesture-profile-actions">
-          <button className="text-button" onClick={onRestoreDefaults}>
+          <button className="text-button" onClick={() => { if (window.confirm('Restore defaults for this profile?')) onRestoreDefaults() }}>
             Restore defaults for this profile
           </button>
           <label className="inline-toggle">
@@ -314,7 +312,6 @@ export function GestureSettings({
               ['swipes', 'Directional swipes'],
               ['taps', 'Multi-finger taps'],
               ['holds', 'Long press and hold'],
-              ['pinches', 'Pinch and spread'],
             ] as const
           ).map(([key, label]) => (
             <label className="inline-toggle" key={key}>
@@ -330,47 +327,7 @@ export function GestureSettings({
           ))}
         </div>
 
-        <div className="gesture-category-grid">
-          <label className="inline-toggle">
-            <input
-              type="checkbox"
-              checked={profile.scrollingEnabled}
-              onChange={(event) =>
-                onProfileChange({
-                  ...profile,
-                  scrollingEnabled: event.target.checked,
-                })
-              }
-            />
-            Two-finger scrolling
-          </label>
-          <label className="inline-toggle">
-            <input
-              type="checkbox"
-              checked={profile.naturalScrolling}
-              onChange={(event) =>
-                onProfileChange({
-                  ...profile,
-                  naturalScrolling: event.target.checked,
-                })
-              }
-            />
-            Natural scrolling
-          </label>
-          <label className="inline-toggle">
-            <input
-              type="checkbox"
-              checked={profile.tapToClick}
-              onChange={(event) =>
-                onProfileChange({
-                  ...profile,
-                  tapToClick: event.target.checked,
-                })
-              }
-            />
-            Tap to click
-          </label>
-        </div>
+        <p className="panel-description">Tap to click is configured in Point &amp; Click. Scrolling and pinch recognition are configured in Scroll &amp; Zoom.</p>
 
         <div className="gesture-threshold-grid">
           <label className="gesture-range">
