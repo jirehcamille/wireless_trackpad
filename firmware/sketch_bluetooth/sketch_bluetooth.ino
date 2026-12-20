@@ -23,8 +23,9 @@ static constexpr int PIN_BTN_RIGHT = 13;
 // Battery: single-cell LiPo, 100k/100k divider, GPIO36 (VP, ADC1).
 static constexpr int PIN_BATTERY = 36;
 static constexpr uint32_t BATTERY_INTERVAL_MS = 5000;
-static constexpr uint32_t BATTERY_EMPTY_MV = 3300;
-static constexpr uint32_t BATTERY_FULL_MV = 4200;
+static constexpr int BATTERY_LOW_PERCENT = 20;
+static constexpr int BATTERY_CRITICAL_PERCENT = 10;
+static uint32_t filteredBatteryMv = 0;
 static int batteryPercent = -1;
 static uint32_t lastBatteryMs = 0;
 static_assert(PIN_BATTERY != TOUCH_INT && PIN_BATTERY != PIN_BTN_LEFT &&
@@ -807,28 +808,45 @@ static uint16_t fingerColor(int n) {
   return (n >= 2) ? TFT_GREEN : TFT_CYAN;
 }
 
-// Calibrated ADC millivolts; equal resistors halve the cell voltage.
-// A voltage-only percentage is an estimate, not a fuel-gauge reading.
+// Approximate single-cell LiPo discharge curve; calibrate against actual pack.
+static int estimateBatteryPercent(uint32_t mv) {
+  static constexpr uint16_t volts[] = {3300, 3500, 3650, 3700, 3750, 3800, 3900, 4000, 4100, 4200};
+  static constexpr uint8_t levels[] = {0, 5, 10, 20, 30, 45, 60, 75, 90, 100};
+  if (mv <= volts[0]) return 0;
+  for (size_t i = 1; i < sizeof(levels); ++i) {
+    if (mv <= volts[i]) {
+      const uint32_t span = volts[i] - volts[i - 1];
+      return levels[i - 1] + ((mv - volts[i - 1]) *
+          (levels[i] - levels[i - 1]) + span / 2) / span;
+    }
+  }
+  return 100;
+}
+
+// Equal resistors halve cell voltage. Trim extremes and smooth valid readings.
 static void updateBattery(uint32_t now, bool force) {
   if (!force && now - lastBatteryMs < BATTERY_INTERVAL_MS) return;
   lastBatteryMs = now;
-
-  uint32_t sum = 0;
-  for (int i = 0; i < 8; ++i) {
-    sum += analogReadMilliVolts(PIN_BATTERY);
+  analogReadMilliVolts(PIN_BATTERY); // discard first conversion
+  uint32_t sum = 0, lo = UINT32_MAX, hi = 0;
+  for (int i = 0; i < 16; ++i) {
+    const uint32_t sample = analogReadMilliVolts(PIN_BATTERY);
+    sum += sample;
+    if (sample < lo) lo = sample;
+    if (sample > hi) hi = sample;
   }
-  const uint32_t mv = (sum * 2 + 4) / 8;
+  const uint32_t mv = ((sum - lo - hi) * 2 + 7) / 14;
   int percent = -1;
-  // Reject clearly implausible readings (e.g. disconnected divider).
   if (mv >= 2500 && mv <= 4400) {
-    const int bounded = constrain(static_cast<int>(mv),
-        static_cast<int>(BATTERY_EMPTY_MV), static_cast<int>(BATTERY_FULL_MV));
-    percent = ((bounded - BATTERY_EMPTY_MV) * 100 +
-        (BATTERY_FULL_MV - BATTERY_EMPTY_MV) / 2) /
-        (BATTERY_FULL_MV - BATTERY_EMPTY_MV);
+    filteredBatteryMv = filteredBatteryMv == 0 ? mv :
+        (filteredBatteryMv * 2 + mv + 1) / 3;
+    percent = estimateBatteryPercent(filteredBatteryMv);
+  } else {
+    filteredBatteryMv = 0;
   }
   if (percent != batteryPercent) {
     batteryPercent = percent;
+    // Standard BLE Battery Level has no unavailable sentinel.
     if (percent >= 0) mouse.setBatteryLevel(static_cast<uint8_t>(percent));
   }
 }
@@ -860,7 +878,8 @@ static void drawHeader(int n, int x, int y) {
   if (batteryPercent < 0) {
     snprintf(battery, sizeof(battery), "B:--");
   } else {
-    snprintf(battery, sizeof(battery), "B:%d%%", batteryPercent);
+    snprintf(battery, sizeof(battery), batteryPercent <= BATTERY_CRITICAL_PERCENT ? "B:%d%%!!" :
+        batteryPercent <= BATTERY_LOW_PERCENT ? "B:%d%%!" : "B:%d%%", batteryPercent);
   }
   const int batteryX = tft.width() - tft.textWidth(battery) - 8;
   if (10 + tft.textWidth(status) + 6 > batteryX) {
@@ -869,7 +888,9 @@ static void drawHeader(int n, int x, int y) {
   }
   tft.print(status);
   tft.setTextSize(2);
-  tft.setTextColor(TFT_WHITE, TFT_NAVY);
+  tft.setTextColor(batteryPercent < 0 ? TFT_WHITE :
+      batteryPercent <= BATTERY_CRITICAL_PERCENT ? TFT_RED :
+      batteryPercent <= BATTERY_LOW_PERCENT ? TFT_YELLOW : TFT_WHITE, TFT_NAVY);
   tft.setCursor(batteryX, 8);
   tft.print(battery);
 }
