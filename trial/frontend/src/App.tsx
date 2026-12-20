@@ -1,6 +1,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import './App.css'
+import './Studio.css'
 
 import {
   DEFAULT_SETTINGS,
@@ -9,9 +10,7 @@ import {
   saveSettings,
 } from './services/settings'
 import {
-  describeGestureAction,
   encodeGestureConfiguration,
-  GESTURE_TYPE_LABELS,
 } from './services/gestureProtocol'
 
 import {
@@ -46,7 +45,228 @@ import type {
 
 import type { GestureProfile } from './types/gestures'
 
-type Page = 'Dashboard' | 'General Settings' | 'Gestures'
+type Page =
+  | 'Overview'
+  | 'Point & Click'
+  | 'Scroll & Zoom'
+  | 'Gestures'
+  | 'Settings'
+  | 'Help & About'
+type Theme = 'Light' | 'Dark'
+type NavIconName =
+  | 'overview'
+  | 'pointer'
+  | 'scroll'
+  | 'gestures'
+  | 'settings'
+  | 'help'
+type IconName =
+  | 'overview'
+  | 'pointer'
+  | 'scroll'
+  | 'gestures'
+  | 'settings'
+  | 'help'
+  | 'bluetooth'
+
+interface AppPreferences {
+  theme: Theme
+  autoReconnect: boolean
+  showConnectionNotifications: boolean
+  showConfigurationNotifications: boolean
+}
+
+const APP_PREFERENCES_KEY = 'wireless-trackpad-app-preferences'
+const DEFAULT_APP_PREFERENCES: AppPreferences = {
+  theme: 'Light',
+  autoReconnect: true,
+  showConnectionNotifications: true,
+  showConfigurationNotifications: true,
+}
+
+const ICON_PATHS: Record<IconName, string> = {
+  overview: 'M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6',
+  pointer: 'm5 3 14 12-6 .5-3 5.5L5 3Z',
+  scroll: 'M12 3v18m-6-6 6 6 6-6M6 9l6-6 6 6',
+  gestures: 'M8 11V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v7-3a1.5 1.5 0 0 1 3 0v6c0 5-3 8-8 8h-1c-2 0-3-1-4-2l-4-5a1.5 1.5 0 0 1 2-2l3 2',
+  settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-5v2m0 14v2m9-9h-2M5 12H3m15.36-6.36-1.42 1.42M7.06 16.94l-1.42 1.42m12.72 0-1.42-1.42M7.06 7.06 5.64 5.64',
+  help: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm-3-13a3 3 0 1 1 5 2c-1.2 1-2 1.4-2 3m0 4h.01',
+  bluetooth: 'm7 7 10 10-5 5V2l5 5L7 17',
+}
+
+const NAV_ICON_FILES: Record<NavIconName, string> = {
+  overview: '/icons/overview.png',
+  pointer: '/icons/point-click.png',
+  scroll: '/icons/scroll-zoom.png',
+  gestures: '/icons/gestures.png',
+  settings: '/icons/settings.png',
+  help: '/icons/help.png',
+}
+
+function Icon({ name }: { name: IconName }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.8"
+    >
+      <path d={ICON_PATHS[name]} />
+    </svg>
+  )
+}
+
+function NavButton({
+  page,
+  activePage,
+  onSelect,
+  icon,
+}: {
+  page: Page
+  activePage: Page
+  onSelect: (page: Page) => void
+  icon: NavIconName
+}) {
+  return (
+    <button
+      className={`nav-item ${activePage === page ? 'active' : ''}`}
+      onClick={() => onSelect(page)}
+      aria-current={activePage === page ? 'page' : undefined}
+    >
+      <span className="nav-icon">
+        <img src={NAV_ICON_FILES[icon]} alt="" />
+      </span>
+      {page}
+    </button>
+  )
+}
+
+function PreferenceToggle({
+  title,
+  description,
+  checked,
+  onChange,
+}: {
+  title: string
+  description?: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="toggle-control">
+      <div>
+        <strong>{title}</strong>
+        {description && <span>{description}</span>}
+      </div>
+      <label className="switch">
+        <input
+          aria-label={title}
+          type="checkbox"
+          checked={checked}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span className="switch-slider" />
+      </label>
+    </div>
+  )
+}
+
+function BatteryStatus({
+  percentage,
+  charging,
+  connected,
+  error,
+  compact = false,
+}: {
+  percentage: number | null
+  charging: boolean | null
+  connected: boolean
+  error?: string | null
+  compact?: boolean
+}) {
+  const value = connected
+    ? percentage === null
+      ? 'Unavailable'
+      : `${percentage}%`
+    : compact
+      ? '—'
+      : 'Unavailable'
+  const levelClass =
+    percentage !== null && percentage <= 20 ? 'battery-low' : ''
+  const chargeStatus = !connected
+    ? 'Connect to read battery status'
+    : charging === true
+      ? 'Charging'
+      : charging === false
+        ? 'Not charging'
+        : 'Charging status unavailable'
+
+  return (
+    <div
+      className={`battery-status ${compact ? 'compact' : ''} ${levelClass}`}
+      role="group"
+      aria-label={`Battery status: ${value}`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+        <rect x="3" y="7" width="17" height="10" rx="2" />
+        <path d="M22 10v4" />
+        {charging && <path d="M12 8.5 9.5 12h2l-.5 3.5 3-4h-2l.5-3Z" />}
+      </svg>
+      <div className="battery-status-copy">
+        <strong>{value}</strong>
+        {!compact && <span>{chargeStatus}</span>}
+      </div>
+      {!compact && percentage !== null && (
+        <div
+          className="battery-meter"
+          role="progressbar"
+          aria-label="Battery level"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percentage}
+        >
+          <span style={{ width: `${percentage}%` }} />
+        </div>
+      )}
+      {!compact && error && <small>{error}</small>}
+    </div>
+  )
+}
+
+function loadAppPreferences(): AppPreferences {
+  try {
+    const saved = localStorage.getItem(APP_PREFERENCES_KEY)
+    if (!saved) return DEFAULT_APP_PREFERENCES
+
+    const value: unknown = JSON.parse(saved)
+    if (typeof value !== 'object' || value === null) {
+      return DEFAULT_APP_PREFERENCES
+    }
+
+    const preferences = value as Partial<AppPreferences>
+    return {
+      theme: preferences.theme === 'Dark' ? 'Dark' : 'Light',
+      autoReconnect:
+        typeof preferences.autoReconnect === 'boolean'
+          ? preferences.autoReconnect
+          : DEFAULT_APP_PREFERENCES.autoReconnect,
+      showConnectionNotifications:
+        typeof preferences.showConnectionNotifications === 'boolean'
+          ? preferences.showConnectionNotifications
+          : DEFAULT_APP_PREFERENCES.showConnectionNotifications,
+      showConfigurationNotifications:
+        typeof preferences.showConfigurationNotifications === 'boolean'
+          ? preferences.showConfigurationNotifications
+          : DEFAULT_APP_PREFERENCES.showConfigurationNotifications,
+    }
+  } catch {
+    return DEFAULT_APP_PREFERENCES
+  }
+}
+
 type ConnectionAction =
   | 'connecting'
   | 'reconnecting'
@@ -54,11 +274,15 @@ type ConnectionAction =
   | null
 
 function App() {
-  const [activePage, setActivePage] = useState<Page>('Dashboard')
+  const [activePage, setActivePage] = useState<Page>('Overview')
 
   const [settings, setSettings] =
     useState<TrackpadSettings>(loadSettings)
+  const [appPreferences, setAppPreferences] =
+    useState<AppPreferences>(loadAppPreferences)
   const pointerSpeedRef = useRef(settings.pointerSpeed)
+  const autoReconnectRef = useRef(appPreferences.autoReconnect)
+  const appPreferencesRef = useRef(appPreferences)
   const wasConnectedRef = useRef(false)
   const automaticReconnectAttemptedRef = useRef(false)
   const automaticReconnectPendingRef = useRef(false)
@@ -70,10 +294,25 @@ function App() {
   const [connectionDiagnostic, setConnectionDiagnostic] = useState('')
   const [connectionError, setConnectionError] = useState('')
 
-  const [cursorPosition, setCursorPosition] = useState({
-    x: 342,
-    y: 218,
-  })
+  function updateAppPreferences(
+    update: (previous: AppPreferences) => AppPreferences
+  ) {
+    const next = update(appPreferencesRef.current)
+    try {
+      localStorage.setItem(APP_PREFERENCES_KEY, JSON.stringify(next))
+    } catch (error) {
+      setConnectionError(
+        `Unable to save application preferences: ${
+          error instanceof Error ? error.message : 'Storage is unavailable.'
+        }`
+      )
+      return
+    }
+
+    appPreferencesRef.current = next
+    autoReconnectRef.current = next.autoReconnect
+    setAppPreferences(next)
+  }
 
   useEffect(() => {
     saveSettings(settings)
@@ -125,6 +364,12 @@ function App() {
           setConfigurationReady(false)
           wasConnectedRef.current = false
           if (disconnectReason === 'unexpected') {
+            if (!autoReconnectRef.current) {
+              setConnectionDiagnostic(
+                'Automatic reconnect is off. Use Connect Device to reconnect.'
+              )
+              return
+            }
             if (automaticReconnectAttemptedRef.current) {
               setConnectionError('Bluetooth connection was lost. Use Connect Device to reconnect.')
               return
@@ -189,6 +434,13 @@ function App() {
 
   useEffect(() => {
     let active = true
+
+    if (!autoReconnectRef.current) {
+      setConnectionAction(null)
+      return () => {
+        active = false
+      }
+    }
 
     logBluetoothDiagnostic('Startup automatic reconnect started')
     void reconnectDevice()
@@ -402,23 +654,9 @@ function App() {
     })
   }
 
-  function handleSurfaceMove(
-    event: React.PointerEvent<HTMLDivElement>
-  ) {
-    const bounds = event.currentTarget.getBoundingClientRect()
-
-    const x = Math.round(
-      ((event.clientX - bounds.left) / bounds.width) * 500
-    )
-
-    const y = Math.round(
-      ((event.clientY - bounds.top) / bounds.height) * 350
-    )
-
-    setCursorPosition({
-      x: Math.max(0, Math.min(500, x)),
-      y: Math.max(0, Math.min(350, y)),
-    })
+  function restoreAppDefaults() {
+    restoreDefaults()
+    updateAppPreferences(() => DEFAULT_APP_PREFERENCES)
   }
 
   const connectedDevice =
@@ -431,9 +669,6 @@ function App() {
     ) ??
     settings.gestureProfiles[0] ??
     DEFAULT_SETTINGS.gestureProfiles[0]
-  const primaryGesture = activeGestureProfile.mappings.find(
-    (mapping) => mapping.enabled
-  )
   const [applyingProfile, setApplyingProfile] = useState(false)
   const [saveFeedback, setSaveFeedback] = useState('')
 
@@ -466,13 +701,6 @@ function App() {
         : connectionAction === 'disconnecting'
           ? 'Disconnecting...'
           : 'Disconnected'
-  const websiteStatus = connectedDevice
-    ? 'Trackpad controls active'
-    : connectionAction === 'reconnecting'
-      ? 'Restoring the GATT session'
-      : connectionAction === 'connecting'
-        ? 'Establishing a GATT session'
-        : 'Ready to connect'
   const batteryPercentage =
     connectedDevice?.battery.percentage ?? null
   const isConnecting = connectionAction !== null
@@ -492,67 +720,82 @@ function App() {
   ])
 
   return (
-    <div className="app">
+    <div className={`app theme-${appPreferences.theme.toLowerCase()}`}>
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-icon">▱</div>
-
-          <div>
-            <h2>Touchpad Manager</h2>
-            <span>ESP32 HID Suite</span>
+          <div className="brand-icon">
+            <Icon name="gestures" />
           </div>
+          <h2>Trackpad Studio</h2>
         </div>
 
         <nav className="sidebar-nav">
-          <button
-            className={`nav-item ${
-              activePage === 'Dashboard' ? 'active' : ''
-            }`}
-            onClick={() => setActivePage('Dashboard')}
-          >
-            <span className="nav-icon">▦</span>
-            Dashboard
-          </button>
-
-          <button
-            className={`nav-item ${
-              activePage === 'General Settings' ? 'active' : ''
-            }`}
-            onClick={() => setActivePage('General Settings')}
-          >
-            <span className="nav-icon">☷</span>
-            General Settings
-          </button>
-
-          <button
-            className={`nav-item ${
-              activePage === 'Gestures' ? 'active' : ''
-            }`}
-            onClick={() => setActivePage('Gestures')}
-          >
-            <span className="nav-icon">⌁</span>
-            Gestures
-          </button>
+          <div className="nav-group">
+            <span className="nav-label">DEVICE</span>
+            <NavButton
+              page="Overview"
+              activePage={activePage}
+              onSelect={setActivePage}
+              icon="overview"
+            />
+          </div>
+          <div className="nav-group">
+            <span className="nav-label">CUSTOMIZATION</span>
+            <NavButton
+              page="Point & Click"
+              activePage={activePage}
+              onSelect={setActivePage}
+              icon="pointer"
+            />
+            <NavButton
+              page="Scroll & Zoom"
+              activePage={activePage}
+              onSelect={setActivePage}
+              icon="scroll"
+            />
+            <NavButton
+              page="Gestures"
+              activePage={activePage}
+              onSelect={setActivePage}
+              icon="gestures"
+            />
+          </div>
+          <div className="nav-group">
+            <span className="nav-label">PREFERENCES</span>
+            <NavButton
+              page="Settings"
+              activePage={activePage}
+              onSelect={setActivePage}
+              icon="settings"
+            />
+            <NavButton
+              page="Help & About"
+              activePage={activePage}
+              onSelect={setActivePage}
+              icon="help"
+            />
+          </div>
         </nav>
 
         <div className="sidebar-device">
-          <strong>Wireless Trackpad</strong>
-          <span>v0.1.0</span>
-
-          <div className="sidebar-status">
-            <span
-              className={`status-dot ${
-                connectedDevice ? 'connected' : ''
-              }`}
-            />
-            {connectedDevice
-              ? 'Companion GATT connected'
-              : connectionAction === 'reconnecting'
-                ? 'Reconnecting...'
-                : connectionAction === 'disconnecting'
-                  ? 'Disconnecting...'
-                  : 'Companion GATT disconnected'}
+          <Icon name="bluetooth" />
+          <div className="sidebar-device-info">
+            <strong>{connectedDevice?.name ?? 'Trackpad Device'}</strong>
+            <span className="sidebar-status">
+              <span className={`status-dot ${connectedDevice ? 'connected' : ''}`} />
+              {connectedDevice ? 'Connected' : chromeGattStatus}
+            </span>
           </div>
+          <div className="sidebar-battery">
+            <span>Battery</span>
+            <BatteryStatus
+              percentage={batteryPercentage}
+              charging={connectedDevice?.battery.charging ?? null}
+              connected={connectedDevice !== null}
+              compact
+            />
+          </div>
+          <span className="app-version">v1.0.0</span>
         </div>
       </aside>
 
@@ -561,51 +804,18 @@ function App() {
           <div>
             <h1>{activePage}</h1>
             <p>
-              {activePage === 'Dashboard'
-                ? 'Hardware telemetry, live surface preview, and active configuration.'
-                : activePage === 'Gestures'
-                  ? 'Customize multi-touch gestures, actions, and hardware-aware profiles.'
-                  : 'Configure pointer behavior and device preferences.'}
+              {activePage === 'Overview'
+                ? 'Manage your trackpad connection and device information.'
+                : activePage === 'Point & Click'
+                  ? 'Adjust pointer sensitivity and tap behavior.'
+                  : activePage === 'Scroll & Zoom'
+                    ? 'Configure scrolling behavior and zoom gestures.'
+                    : activePage === 'Gestures'
+                      ? 'Assign actions to supported trackpad gestures.'
+                      : activePage === 'Settings'
+                        ? 'Application and device preferences'
+                        : 'Setup instructions, troubleshooting, and application information.'}
             </p>
-          </div>
-
-          <div className="header-actions">
-            <div className="connection-status">
-              <span
-                className={`status-dot ${
-                  connectedDevice ? 'connected' : ''
-                }`}
-              />
-              {connectedDevice
-                ? `${connectedDevice.name} · Companion GATT connected`
-                : connectionAction === 'reconnecting'
-                  ? 'Reconnecting to ESP32...'
-                  : connectionAction === 'disconnecting'
-                    ? 'Disconnecting from ESP32...'
-                    : 'Companion GATT disconnected'}
-            </div>
-
-            {connectedDevice ? (
-              <button
-                className="primary-button disconnect-button"
-                onClick={handleDisconnect}
-              >
-                Disconnect
-              </button>
-            ) : (
-              <button
-                className="primary-button"
-                onClick={handleConnect}
-                disabled={isConnecting}
-              >
-                <span>ᛒ</span>
-                {connectionAction === 'connecting'
-                  ? 'Connecting...'
-                  : connectionAction === 'disconnecting'
-                    ? 'Disconnecting...'
-                    : 'Connect Device'}
-              </button>
-            )}
           </div>
         </header>
 
@@ -618,187 +828,90 @@ function App() {
           </div>
         )}
 
-        {connectionDiagnostic && (
-          <p role="status" aria-live="polite">
+        {connectionDiagnostic && appPreferences.showConnectionNotifications && (
+          <p className="connection-diagnostic" role="status" aria-live="polite">
             {connectionDiagnostic}
           </p>
         )}
 
-        {activePage === 'Dashboard' && (
-          <div className="dashboard-content">
-            <section className="surface-card panel">
-              <div className="panel-heading">
-                <div className="panel-title">
-                  <h2>ESP32 Precision Trackpad</h2>
-                  <span className="hardware-badge">
-                    ACTIVE HARDWARE
+        {activePage === 'Overview' && (
+          <div className="overview-page">
+            <section className="panel overview-device-card">
+              <div className="overview-device-main">
+                <div className="overview-card-heading">
+                  <h2>Trackpad Device</h2>
+                  <span
+                    className={`status-chip ${
+                      connectedDevice ? 'is-connected' : ''
+                    }`}
+                  >
+                    <span className={`status-dot ${connectedDevice ? 'connected' : ''}`} />
+                    {connectedDevice ? 'Connected' : chromeGattStatus}
                   </span>
                 </div>
 
-                <span className="protocol-label">HID / BLE</span>
-              </div>
-
-              <div
-                className="trackpad-surface"
-                onPointerMove={handleSurfaceMove}
-                onPointerDown={handleSurfaceMove}
-              >
-                <div className="surface-crosshair">
-                  <div className="surface-pointer">⌖</div>
-
-                  <div className="surface-coordinates">
+                <div className="device-status-list">
+                  <div className="device-status-row">
+                    <span><Icon name="overview" /> Windows mouse (HID)</span>
+                    <strong className="muted-status">Status unavailable to this app</strong>
+                  </div>
+                  <div className="device-status-row">
+                    <span>Connection Type</span>
+                    <strong>{connectedDevice ? 'Bluetooth LE' : '—'}</strong>
+                  </div>
+                  <div className="device-status-row">
+                    <span>Battery</span>
+                    <BatteryStatus
+                      percentage={batteryPercentage}
+                      charging={connectedDevice?.battery.charging ?? null}
+                      connected={connectedDevice !== null}
+                      error={connectedDevice?.batteryError}
+                    />
+                  </div>
+                  <div className="device-status-row">
+                    <span>Maximum Touch Points</span>
                     <strong>
-                      X: {cursorPosition.x} &nbsp; Y: {cursorPosition.y}
+                      {connectedDevice?.gestureCapabilities?.driverMaximumPoints ?? '—'}
                     </strong>
-                    <span>Move cursor to test surface preview</span>
                   </div>
                 </div>
               </div>
-
-              <div className="surface-footer">
-                <div>
-                  <span>Trackpad Status</span>
-                  <strong>
-                    {connectedDevice?.status ?? 'Disconnected'}
-                  </strong>
-                </div>
-
-                <div>
-                  <span>Sensitivity</span>
-                  <strong>
-                    {connectedDevice
-                      ? `${connectedDevice.sensitivity.toFixed(2)}x`
-                      : '—'}
-                  </strong>
-                </div>
-
-                <div>
-                  <span>Firmware</span>
-                  <strong>v0.1.0-demo</strong>
-                </div>
+              <div className="overview-connect-action">
+                <button
+                  className={`primary-button ${connectedDevice ? 'disconnect-button' : ''}`}
+                  onClick={connectedDevice ? handleDisconnect : handleConnect}
+                  disabled={isConnecting}
+                >
+                  <Icon name="bluetooth" />
+                  {connectionAction === 'connecting'
+                    ? 'Connecting…'
+                    : connectionAction === 'reconnecting'
+                      ? 'Reconnecting…'
+                      : connectionAction === 'disconnecting'
+                        ? 'Disconnecting…'
+                        : connectedDevice
+                          ? 'Disconnect'
+                          : 'Connect Device'}
+                </button>
               </div>
             </section>
 
-            <div className="dashboard-right">
-              <section className="panel battery-card">
-                <div className="panel-heading">
-                  <h2>▱ &nbsp; Battery & Power</h2>
-                </div>
-
-                <div className="battery-value">
-                  <span>{batteryPercentage ?? '—'}</span> %
-                </div>
-
-                <div className="battery-bar">
-                  <div
-                    role="progressbar"
-                    aria-label="Firmware-reported battery level"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={batteryPercentage ?? undefined}
-                    style={{ width: `${batteryPercentage ?? 0}%` }}
-                  />
-                </div>
-
-                <p>
-                  {!connectedDevice
-                    ? 'Not connected · Battery level unavailable'
-                    : batteryPercentage === null
-                      ? `Battery level unavailable${
-                          connectedDevice.batteryError
-                            ? `: ${connectedDevice.batteryError}`
-                            : '.'
-                        }`
-                      : `Firmware-reported value; not physically measured${
-                          connectedDevice.batteryError
-                            ? `. ${connectedDevice.batteryError}`
-                            : '.'
-                        }`}
-                </p>
-              </section>
-
-              <section className="panel configuration-card">
-                <div className="configuration-heading">
-                  <h2>⚙ &nbsp; Active Configuration</h2>
-
-                  <button
-                    className="text-button"
-                    onClick={() => setActivePage('Gestures')}
-                  >
-                    Edit Gestures →
-                  </button>
-                </div>
-
-                <div className="configuration-list">
-                  <div className="configuration-row">
-                    <span>Pointer Speed</span>
-                    <span className="value-tag">
-                      Level {settings.pointerSpeed}
-                    </span>
-                  </div>
-
-                  <div className="configuration-row">
-                    <span>Tap to Click</span>
-                    <span className="value-tag">
-                      {activeGestureProfile.tapToClick
-                        ? 'Enabled'
-                        : 'Disabled'}
-                    </span>
-                  </div>
-
-                  <div className="configuration-row">
-                    <span>Natural Scrolling</span>
-                    <span className="value-tag">
-                      {activeGestureProfile.naturalScrolling
-                        ? 'Enabled'
-                        : 'Disabled'}
-                    </span>
-                  </div>
-
-                  <div className="configuration-row">
-                    <span>Gesture Profile</span>
-                    <span className="value-tag">
-                      {activeGestureProfile.name}
-                    </span>
-                  </div>
-
-                  <div className="configuration-row">
-                    <span>First Active Gesture</span>
-                    <span className="value-tag">
-                      {primaryGesture
-                        ? `${primaryGesture.fingers}F ${GESTURE_TYPE_LABELS[primaryGesture.type]} · ${describeGestureAction(primaryGesture.action)}`
-                        : 'None'}
-                    </span>
-                  </div>
-                </div>
-              </section>
-            </div>
           </div>
         )}
 
-        {activePage === 'General Settings' && (
-          <div className="general-settings-content">
-            <section className="panel settings-panel">
-              <div className="panel-heading">
-                <h2>◉ &nbsp; Pointer & Scrolling</h2>
-              </div>
-
-              <p className="panel-description">
-                Adjust pointer speed and scrolling preferences.
-              </p>
-
-              <div className="control-group">
-                <div className="control-heading">
-                  <div>
-                    <strong>Pointer Speed</strong>
-                    <span>Speed: {settings.pointerSpeed}</span>
-                  </div>
-
-                  <span>Level {settings.pointerSpeed}</span>
+        {activePage === 'Point & Click' && (
+          <div className="feature-page">
+            <section className="panel feature-card">
+              <div className="feature-heading">
+                <Icon name="pointer" />
+                <div>
+                  <h2>Touch Sensitivity</h2>
+                  <p>Adjust how responsive the trackpad is to your touch.</p>
                 </div>
-
+              </div>
+              <div className="sensitivity-control">
                 <input
-                  className="range-input"
+                  aria-label="Touch sensitivity"
                   type="range"
                   min="1"
                   max="10"
@@ -807,101 +920,254 @@ function App() {
                     handlePointerSpeedChange(Number(event.target.value))
                   }
                 />
-
-                <div className="range-labels">
-                  {Array.from({ length: 10 }, (_, index) => (
-                    <span key={index}>{index + 1}</span>
-                  ))}
-                </div>
-
-                <p className="panel-description">
-                  {connectedDevice
-                    ? `ESP32 sensitivity: ${connectedDevice.sensitivity.toFixed(2)} (0.5–3.0)`
-                    : 'Connect the device to change its sensitivity.'}
-                </p>
+                <output>{settings.pointerSpeed * 10}</output>
               </div>
-
-              <div className="toggle-control">
-                <div>
-                  <strong>Natural Scrolling</strong>
-                  <span>Reverse scrolling direction to match touch content.</span>
-                </div>
-
-                <label className="switch">
-                  <input
-                    type="checkbox"
-                    checked={activeGestureProfile.naturalScrolling}
-                    onChange={(event) =>
-                      updateActiveGestureProfile((profile) => ({
-                        ...profile,
-                        naturalScrolling: event.target.checked,
-                      }))
-                    }
-                  />
-                  <span className="switch-slider" />
-                </label>
-              </div>
+              <p className="control-hint">
+                {connectedDevice
+                  ? `Device sensitivity: ${connectedDevice.sensitivity.toFixed(2)}x`
+                  : 'Connect the device to apply sensitivity changes.'}
+              </p>
             </section>
 
-            <section className="panel device-settings-panel">
-              <div>
-                <h2>▣ &nbsp; Device & System</h2>
-                <p className="panel-description">
-                  Hardware status and application defaults.
-                </p>
-              </div>
-
-              <div className="device-information">
-                <div>
-                  <span>Device</span>
-                  <strong>
-                    {connectedDevice?.name ?? 'Wireless Trackpad (Demo)'}
-                  </strong>
-                </div>
-
-                <div>
-                  <span>Windows HID</span>
-                  <strong>Independent; status unavailable to this website</strong>
-                </div>
-
-                <div>
-                  <span>Chrome GATT</span>
-                  <strong>{chromeGattStatus}</strong>
-                </div>
-
-                <div>
-                  <span>Website</span>
-                  <strong>{websiteStatus}</strong>
-                </div>
-
-                <div>
-                  <span>Battery</span>
-                  <strong>
-                    {batteryPercentage === null
-                      ? 'Unavailable'
-                      : `${batteryPercentage}% · firmware-reported`}
-                  </strong>
-                </div>
-
-                <button
-                  className="secondary-button"
-                  onClick={restoreDefaults}
-                >
-                  Restore Defaults
-                </button>
-              </div>
+            <section className="panel feature-card">
+              <PreferenceToggle
+                title="Tap to Click"
+                description="Tap the touch surface to perform a left click."
+                checked={activeGestureProfile.tapToClick}
+                onChange={(checked) =>
+                  updateActiveGestureProfile((profile) => ({
+                    ...profile,
+                    tapToClick: checked,
+                  }))
+                }
+              />
             </section>
           </div>
         )}
 
-        {(activePage === 'Gestures' || activePage === 'General Settings') && (
-          <section className="panel">
-            <p>Customize your gesture and scrolling settings, then select Save Changes to save them to your trackpad.</p>
-            <button className="primary-button" disabled={!connectedDevice?.gestureConfigurationSupported || applyingProfile || !configurationReady} onClick={applyGestureProfile}>
-              {applyingProfile ? 'Saving…' : 'Save Changes'}
+        {activePage === 'Scroll & Zoom' && (
+          <div className="feature-page">
+            <section className="panel feature-card">
+              <div className="feature-heading">
+                <Icon name="scroll" />
+                <div>
+                  <h2>Scrolling</h2>
+                </div>
+              </div>
+              <PreferenceToggle
+                title="Enable Scrolling"
+                checked={activeGestureProfile.scrollingEnabled}
+                onChange={(checked) =>
+                  updateActiveGestureProfile((profile) => ({
+                    ...profile,
+                    scrollingEnabled: checked,
+                  }))
+                }
+              />
+              <PreferenceToggle
+                title="Natural Scrolling"
+                description="Scroll in the same direction as your finger movement."
+                checked={activeGestureProfile.naturalScrolling}
+                onChange={(checked) =>
+                  updateActiveGestureProfile((profile) => ({
+                    ...profile,
+                    naturalScrolling: checked,
+                  }))
+                }
+              />
+            </section>
+
+            <section className="panel feature-card">
+              <div className="feature-heading">
+                <Icon name="pointer" />
+                <div>
+                  <h2>Zoom</h2>
+                  <p>Use pinch gestures to zoom in or out.</p>
+                </div>
+              </div>
+              <PreferenceToggle
+                title="Enable Zoom"
+                checked={activeGestureProfile.categories.pinches}
+                onChange={(checked) =>
+                  updateActiveGestureProfile((profile) => ({
+                    ...profile,
+                    categories: { ...profile.categories, pinches: checked },
+                  }))
+                }
+              />
+            </section>
+          </div>
+        )}
+
+        {(activePage === 'Point & Click' ||
+          activePage === 'Scroll & Zoom' ||
+          activePage === 'Gestures') && (
+          <div className="page-actions">
+            <div>
+              {appPreferences.showConfigurationNotifications && (
+                <p role="status" aria-live="polite">{saveFeedback}</p>
+              )}
+              <span>{configurationReady ? 'Gesture profile ready to apply.' : connectedDevice ? 'Waiting for device configuration.' : ''}</span>
+              {!connectedDevice && (
+                <span>Changes are saved in this browser. Connect to transfer supported settings.</span>
+              )}
+            </div>
+            <button
+              className="primary-button save-button"
+              disabled={
+                !connectedDevice?.gestureConfigurationSupported ||
+                applyingProfile ||
+                !configurationReady
+              }
+              onClick={applyGestureProfile}
+            >
+              {applyingProfile ? 'Saving…' : 'Apply gesture settings'}
             </button>
-            <p role="status" aria-live="polite">{saveFeedback}</p>
-          </section>
+          </div>
+        )}
+
+        {activePage === 'Settings' && (
+          <div className="settings-page">
+            <section className="panel settings-card">
+              <div className="feature-heading">
+                <Icon name="settings" />
+                <div>
+                  <h2>Appearance</h2>
+                </div>
+              </div>
+              <label className="select-control">
+                <span>Theme</span>
+                <select
+                  value={appPreferences.theme}
+                  onChange={(event) =>
+                    updateAppPreferences((previous) => ({
+                      ...previous,
+                      theme: event.target.value === 'Dark' ? 'Dark' : 'Light',
+                    }))
+                  }
+                >
+                  <option value="Light">Light</option>
+                  <option value="Dark">Dark</option>
+                </select>
+              </label>
+            </section>
+
+            <section className="panel settings-card">
+              <div className="feature-heading">
+                <Icon name="bluetooth" />
+                <div>
+                  <h2>Connectivity</h2>
+                </div>
+              </div>
+              <PreferenceToggle
+                title="Auto Reconnect"
+                description="Reconnect to a previously authorized trackpad at startup and after an unexpected disconnect."
+                checked={appPreferences.autoReconnect}
+                onChange={(checked) =>
+                  updateAppPreferences((previous) => ({
+                    ...previous,
+                    autoReconnect: checked,
+                  }))
+                }
+              />
+              <p className="control-hint">Connection timing is managed by Windows and the browser.</p>
+            </section>
+
+            <section className="panel settings-card">
+              <div className="feature-heading">
+                <Icon name="help" />
+                <div>
+                  <h2>Notifications</h2>
+                </div>
+              </div>
+              <PreferenceToggle
+                title="Show Connection Notifications"
+                checked={appPreferences.showConnectionNotifications}
+                onChange={(checked) =>
+                  updateAppPreferences((previous) => ({
+                    ...previous,
+                    showConnectionNotifications: checked,
+                  }))
+                }
+              />
+              <PreferenceToggle
+                title="Show Configuration Notifications"
+                checked={appPreferences.showConfigurationNotifications}
+                onChange={(checked) =>
+                  updateAppPreferences((previous) => ({
+                    ...previous,
+                    showConfigurationNotifications: checked,
+                  }))
+                }
+              />
+            </section>
+
+            <section className="panel restore-card">
+              <div>
+                <h2>Restore Defaults</h2>
+                <p>Reset app preferences and gesture configurations to their defaults.</p>
+              </div>
+              <button className="secondary-button" onClick={() => { if (window.confirm('Reset application preferences and gesture profiles?')) restoreAppDefaults() }}>
+                Restore Defaults
+              </button>
+            </section>
+          </div>
+        )}
+
+        {activePage === 'Help & About' && (
+          <div className="help-page">
+            <div className="help-lower-grid">
+              <section className="panel faq-card">
+                <h2>User guide & troubleshooting</h2>
+                <details open>
+                  <summary>How do I connect my trackpad?</summary>
+                  <p>Turn on the trackpad. Pair it in Windows Bluetooth settings for mouse input. In Overview, select Connect Device, choose your ESP32 trackpad, and approve browser Bluetooth access.</p>
+                </details>
+                <details>
+                  <summary>How do I configure gestures?</summary>
+                  <p>Check that gesture recognition is enabled, then save the profile while the trackpad is connected. Some firmware versions do not support gesture configuration.</p>
+                </details>
+                <details>
+                  <summary>How do I change touch sensitivity?</summary>
+                  <p>Open Point & Click and move the sensitivity slider. When connected, the device is updated as you adjust it.</p>
+                </details>
+                <details>
+                  <summary>How do I configure scrolling and zoom?</summary>
+                  <p>Open Scroll &amp; Zoom to edit scrolling direction and pinch recognition. Select Apply gesture settings while connected to transfer the profile.</p>
+                </details>
+                <details>
+                  <summary>Why is battery status unavailable?</summary>
+                  <p>Connect the app to read battery data. The installed firmware must expose a battery reading.</p>
+                </details>
+                <details>
+                  <summary>Can I use the trackpad without this app?</summary>
+                  <p>Basic Windows HID input may work independently. This app uses a Bluetooth GATT connection for configuration and device status.</p>
+                </details>
+              </section>
+
+              <section className="panel about-card">
+                <h2>About</h2>
+                <div className="about-brand">
+                  <span className="about-logo">
+                    <Icon name="gestures" />
+                  </span>
+                  <span><strong>Trackpad Studio</strong><small>v1.0.0</small></span>
+                </div>
+                <details>
+                  <summary>Application Information</summary>
+                  <p>Trackpad Studio configures a compatible trackpad through the browser's Bluetooth interface.</p>
+                </details>
+                <details>
+                  <summary>Supported Gestures</summary>
+                  <p>Available gesture mappings depend on the installed firmware and reported capabilities.</p>
+                </details>
+                <details>
+                  <summary>Known Limitations</summary>
+                  <p>Windows HID status and physical button customization are not exposed by the current web interface.</p>
+                </details>
+              </section>
+            </div>
+          </div>
         )}
 
         {activePage === 'Gestures' && (
@@ -927,8 +1193,7 @@ function App() {
         )}
 
         <footer className="app-footer">
-          Gesture profiles and pointer sensitivity are saved in this browser.
-          Gesture settings are transferred to your trackpad only when Save Changes is selected. Build 0.1.0
+          Trackpad Studio · Build 0.1.0
         </footer>
       </main>
     </div>
