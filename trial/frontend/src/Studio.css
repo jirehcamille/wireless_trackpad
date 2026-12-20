@@ -1289,8 +1289,35 @@
 .device-status-list { max-width: none; }
 .overview-connect-action { margin: 0; padding-left: 24px; }
 .device-status-row > * { min-width: 0; overflow-wrap: anywhere; }
-.device-status-row .battery-status { grid-template-columns: 20px minmax(0, 1fr); }
-.device-status-row .battery-meter { grid-column: 2; }
+.device-status-row .battery-status {
+  grid-template-columns: minmax(0, 1fr) 22px;
+  align-items: start;
+  column-gap: 8px;
+  row-gap: 5px;
+  max-width: 65%;
+  margin-left: auto;
+  text-align: right;
+}
+.device-status-row .battery-status > svg {
+  grid-column: 2;
+  grid-row: 1;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  align-self: start;
+}
+.device-status-row .battery-status-copy {
+  grid-column: 1;
+  grid-row: 1;
+  align-items: flex-end;
+  gap: 3px;
+}
+.device-status-row .battery-status-copy strong {
+  max-width: none;
+  line-height: 22px;
+}
+.device-status-row .battery-meter,
+.device-status-row .battery-status small { grid-column: 1 / -1; }
 .app .feature-card { padding: 20px 22px !important; }
 .app .feature-heading { margin-bottom: 12px; }
 .app .feature-heading > svg { flex-shrink: 0; }
