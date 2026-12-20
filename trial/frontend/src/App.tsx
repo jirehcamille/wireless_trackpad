@@ -186,8 +186,10 @@ function BatteryStatus({
     : compact
       ? '—'
       : 'Unavailable'
-  const levelClass =
-    percentage !== null && percentage <= 20 ? 'battery-low' : ''
+  const warning = connected && percentage !== null
+    ? percentage <= 10 ? 'Critical battery' : percentage <= 20 ? 'Low battery' : ''
+    : ''
+  const levelClass = warning === 'Critical battery' ? 'battery-low battery-critical' : warning ? 'battery-low' : ''
   const chargeStatus = !connected
     ? 'Connect to read battery status'
     : charging === true
@@ -200,7 +202,7 @@ function BatteryStatus({
     <div
       className={`battery-status ${compact ? 'compact' : ''} ${levelClass}`}
       role="group"
-      aria-label={`Battery status: ${value}`}
+      aria-label={`Battery status: ${value}${warning ? `, ${warning}` : ''} `}
     >
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
         <rect x="3" y="7" width="17" height="10" rx="2" />
@@ -209,6 +211,7 @@ function BatteryStatus({
       </svg>
       <div className="battery-status-copy">
         <strong>{value}</strong>
+        {warning && <span role="status" className="battery-warning">{warning}</span>}
         {!compact && <span>{chargeStatus}</span>}
       </div>
       {!compact && percentage !== null && (
