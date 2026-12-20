@@ -1325,3 +1325,9 @@
 
 /* Separate the apply action from the preceding settings panel. */
 .app .page-actions { margin-top: 24px; margin-bottom: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+
+/* Battery warning severity */
+.app .battery-status.battery-low .battery-warning { color: #b45309; font-weight: 600; }
+.app .battery-status.battery-critical .battery-warning,
+.app .battery-status.battery-critical .battery-status-copy strong { color: #dc2626; }
+.app .battery-status.battery-critical .battery-meter > span { background: #dc2626; }
