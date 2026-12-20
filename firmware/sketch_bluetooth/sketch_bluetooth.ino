@@ -19,6 +19,16 @@ static constexpr uint32_t BLE_DIAGNOSTIC_INTERVAL_MS = 250;
 // ------------------------------ Pin out ----------------------------------
 static constexpr int PIN_BTN_LEFT = 35;
 static constexpr int PIN_BTN_RIGHT = 13;
+
+// Battery: single-cell LiPo, 100k/100k divider, GPIO36 (VP, ADC1).
+static constexpr int PIN_BATTERY = 36;
+static constexpr uint32_t BATTERY_INTERVAL_MS = 5000;
+static constexpr uint32_t BATTERY_EMPTY_MV = 3300;
+static constexpr uint32_t BATTERY_FULL_MV = 4200;
+static int batteryPercent = -1;
+static uint32_t lastBatteryMs = 0;
+static_assert(PIN_BATTERY != TOUCH_INT && PIN_BATTERY != PIN_BTN_LEFT &&
+              PIN_BATTERY != PIN_BTN_RIGHT, "Battery pin conflict");
 static constexpr int DEBOUNCE_MS = 20;
 // Enable only after physical buttons are wired, including GPIO35 external pull-up.
 static constexpr bool PHYSICAL_BUTTONS_ENABLED = false;
@@ -797,6 +807,32 @@ static uint16_t fingerColor(int n) {
   return (n >= 2) ? TFT_GREEN : TFT_CYAN;
 }
 
+// Calibrated ADC millivolts; equal resistors halve the cell voltage.
+// A voltage-only percentage is an estimate, not a fuel-gauge reading.
+static void updateBattery(uint32_t now, bool force) {
+  if (!force && now - lastBatteryMs < BATTERY_INTERVAL_MS) return;
+  lastBatteryMs = now;
+
+  uint32_t sum = 0;
+  for (int i = 0; i < 8; ++i) {
+    sum += analogReadMilliVolts(PIN_BATTERY);
+  }
+  const uint32_t mv = (sum * 2 + 4) / 8;
+  int percent = -1;
+  // Reject clearly implausible readings (e.g. disconnected divider).
+  if (mv >= 2500 && mv <= 4400) {
+    const int bounded = constrain(static_cast<int>(mv),
+        static_cast<int>(BATTERY_EMPTY_MV), static_cast<int>(BATTERY_FULL_MV));
+    percent = ((bounded - BATTERY_EMPTY_MV) * 100 +
+        (BATTERY_FULL_MV - BATTERY_EMPTY_MV) / 2) /
+        (BATTERY_FULL_MV - BATTERY_EMPTY_MV);
+  }
+  if (percent != batteryPercent) {
+    batteryPercent = percent;
+    if (percent >= 0) mouse.setBatteryLevel(static_cast<uint8_t>(percent));
+  }
+}
+
 static void drawHeader(int n, int x, int y) {
   tft.fillRect(0, 0, tft.width(), 32, TFT_NAVY);
   tft.setTextSize(2);
@@ -805,19 +841,37 @@ static void drawHeader(int n, int x, int y) {
   tft.setTextColor(anyBtn ? TFT_YELLOW : TFT_WHITE, TFT_NAVY);
   tft.setCursor(10, 8);
 
+  char status[64];
   if (n > 0) {
-    tft.printf("%s X:%-3d Y:%-3d", modeText, x, y);
+    snprintf(status, sizeof(status), "%s X:%-3d Y:%-3d", modeText, x, y);
   } else if (!mouse.isPaired()) {
-    tft.print("BT Mouse | Waiting");
+    snprintf(status, sizeof(status), "BT Mouse | Waiting");
   } else if (btnLeft.stable && btnRight.stable) {
-    tft.print("BT Mouse | L+R Click");
+    snprintf(status, sizeof(status), "BT Mouse | L+R Click");
   } else if (btnLeft.stable) {
-    tft.print("BT Mouse | L-Click");
+    snprintf(status, sizeof(status), "BT Mouse | L-Click");
   } else if (btnRight.stable) {
-    tft.print("BT Mouse | R-Click");
+    snprintf(status, sizeof(status), "BT Mouse | R-Click");
   } else {
-    tft.print("BT Mouse | Ready");
+    snprintf(status, sizeof(status), "BT Mouse | Ready");
   }
+
+  char battery[12];
+  if (batteryPercent < 0) {
+    snprintf(battery, sizeof(battery), "B:--");
+  } else {
+    snprintf(battery, sizeof(battery), "B:%d%%", batteryPercent);
+  }
+  const int batteryX = tft.width() - tft.textWidth(battery) - 8;
+  if (10 + tft.textWidth(status) + 6 > batteryX) {
+    tft.setTextSize(1);
+    tft.setCursor(10, 12);
+  }
+  tft.print(status);
+  tft.setTextSize(2);
+  tft.setTextColor(TFT_WHITE, TFT_NAVY);
+  tft.setCursor(batteryX, 8);
+  tft.print(battery);
 }
 
 // ------------------------- Bluetooth Functions --------------------------
@@ -2091,6 +2145,11 @@ void setup() {
   tft.setBrightness(255);
   tft.fillScreen(TFT_BLACK);
 
+  // Read the initial battery level before the existing BLE startup.
+  pinMode(PIN_BATTERY, INPUT);
+  analogSetPinAttenuation(PIN_BATTERY, ADC_11db);
+  updateBattery(millis(), true);
+
   // START BLUETOOTH
   mouse.setLogLevel(HIDLogLevel::Normal);
   mouse.enableKeyboard();
@@ -2195,6 +2254,7 @@ void loop() {
   if (now - lastFrameMs < TRAIL_STEP_MS) return;
 
   lastFrameMs = now;
+  updateBattery(now, false);
 
   // Read touchscreen
   lgfx::touch_point_t tp[MAX_FINGERS];
@@ -2423,6 +2483,7 @@ void loop() {
   static int lastHX = -1;
   static int lastHY = -1;
   static bool lastPaired = false;
+  static int lastBatteryPercent = -2;
 
   bool paired = mouse.isPaired();
 
@@ -2430,6 +2491,7 @@ void loop() {
       n != lastN ||
       modeText != lastMode ||
       paired != lastPaired ||
+      batteryPercent != lastBatteryPercent ||
       (n > 0 &&
        ((int)cx != lastHX || (int)cy != lastHY))) {
 
@@ -2440,6 +2502,7 @@ void loop() {
     lastHX = (int)cx;
     lastHY = (int)cy;
     lastPaired = paired;
+    lastBatteryPercent = batteryPercent;
   }
 
   prevCount = n;
