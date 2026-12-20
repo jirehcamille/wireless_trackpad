@@ -1290,16 +1290,16 @@
 .overview-connect-action { margin: 0; padding-left: 24px; }
 .device-status-row > * { min-width: 0; overflow-wrap: anywhere; }
 .device-status-row .battery-status {
-  grid-template-columns: minmax(0, 1fr) 22px;
+  grid-template-columns: 22px max-content;
   align-items: start;
-  column-gap: 8px;
+  column-gap: 6px;
   row-gap: 5px;
   max-width: 65%;
   margin-left: auto;
   text-align: right;
 }
 .device-status-row .battery-status > svg {
-  grid-column: 2;
+  grid-column: 1;
   grid-row: 1;
   width: 22px;
   height: 22px;
@@ -1307,17 +1307,26 @@
   align-self: start;
 }
 .device-status-row .battery-status-copy {
-  grid-column: 1;
-  grid-row: 1;
-  align-items: flex-end;
-  gap: 3px;
+  display: contents;
 }
 .device-status-row .battery-status-copy strong {
+  grid-column: 2;
+  grid-row: 1;
   max-width: none;
   line-height: 22px;
+  justify-self: end;
 }
+.device-status-row .battery-status-copy > span,
 .device-status-row .battery-meter,
-.device-status-row .battery-status small { grid-column: 1 / -1; }
+.device-status-row .battery-status small {
+  grid-column: 1 / -1;
+}
+.device-status-row .battery-status > svg {
+  justify-self: end;
+}
+.device-status-row .battery-status {
+  grid-template-columns: minmax(22px, 1fr) auto;
+}
 .app .feature-card { padding: 20px 22px !important; }
 .app .feature-heading { margin-bottom: 12px; }
 .app .feature-heading > svg { flex-shrink: 0; }
