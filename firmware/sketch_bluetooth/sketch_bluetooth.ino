@@ -878,8 +878,7 @@ static void drawHeader(int n, int x, int y) {
   if (batteryPercent < 0) {
     snprintf(battery, sizeof(battery), "B:--");
   } else {
-    snprintf(battery, sizeof(battery), batteryPercent <= BATTERY_CRITICAL_PERCENT ? "B:%d%%!!" :
-        batteryPercent <= BATTERY_LOW_PERCENT ? "B:%d%%!" : "B:%d%%", batteryPercent);
+    snprintf(battery, sizeof(battery), "B:%d%%", batteryPercent);
   }
   const int batteryX = tft.width() - tft.textWidth(battery) - 8;
   if (10 + tft.textWidth(status) + 6 > batteryX) {
