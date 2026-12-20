@@ -1116,7 +1116,7 @@ function App() {
                 <h2>User guide & troubleshooting</h2>
                 <details open>
                   <summary>How do I connect my trackpad?</summary>
-                  <p>Turn on the trackpad. Pair it in Windows Bluetooth settings for mouse input. In Overview, select Connect Device, choose your ESP32 trackpad, and approve browser Bluetooth access.</p>
+                  <p>Turn on the trackpad and open Trackpad Studio. Previously authorized devices reconnect automatically when available and automatic reconnect is enabled. If the trackpad is disconnected or connecting for the first time, select Connect Device in Overview, choose your trackpad if prompted, and approve Bluetooth access. Follow any system pairing prompt that appears.</p>
                 </details>
                 <details>
                   <summary>How do I configure gestures?</summary>
@@ -1136,7 +1136,7 @@ function App() {
                 </details>
                 <details>
                   <summary>Can I use the trackpad without this app?</summary>
-                  <p>Basic Windows HID input may work independently. This app uses a Bluetooth GATT connection for configuration and device status.</p>
+                  <p>Yes. Once paired, basic mouse input can work without Trackpad Studio. The app reconnects to authorized devices for configuration and device status; Windows mouse input is managed by the operating system.</p>
                 </details>
               </section>
 
