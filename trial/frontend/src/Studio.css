@@ -1273,3 +1273,52 @@
     width: 100%;
   }
 }
+
+
+/* Studio layout refinement: keep both themes and avoid clipped controls. */
+.app .main-content { flex: 1; min-width: 0; width: auto; padding: clamp(20px, 3vw, 40px); }
+.app .main-content > * { width: 100%; max-width: 1120px; margin-inline: auto; box-sizing: border-box; }
+.app .header { margin-inline: auto; margin-bottom: 24px; }
+.app .header h1 { font-size: clamp(26px, 3vw, 34px); }
+.app .sidebar { box-sizing: border-box; position: sticky; top: 0; height: 100vh; overflow-y: auto; flex-shrink: 0; }
+.app .sidebar-device { flex-shrink: 0; }
+.app .sidebar-nav { flex-shrink: 0; }
+.app .panel { min-width: 0; box-sizing: border-box; padding: 22px; }
+.overview-device-card { min-height: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; }
+.overview-card-heading { flex-wrap: wrap; gap: 10px; }
+.device-status-list { max-width: none; }
+.overview-connect-action { margin: 0; padding-left: 24px; }
+.device-status-row > * { min-width: 0; overflow-wrap: anywhere; }
+.device-status-row .battery-status { grid-template-columns: 20px minmax(0, 1fr); }
+.device-status-row .battery-meter { grid-column: 2; }
+.app .feature-card { padding: 20px 22px !important; }
+.app .feature-heading { margin-bottom: 12px; }
+.app .feature-heading > svg { flex-shrink: 0; }
+.app .toggle-control > div { min-width: 0; }
+.app .gesture-profile-heading, .app .gesture-profile-actions, .app .page-actions { flex-wrap: wrap; }
+.app .gesture-profile-actions select, .app .gesture-mapping select { max-width: 100%; min-width: 0; }
+.app .gesture-settings-content { min-width: 0; }
+.app .help-lower-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: 18px; }
+.app .faq-card summary, .app .about-card summary { font-size: 14px; line-height: 1.5; padding-block: 12px; cursor: pointer; }
+.app .faq-card p, .app .about-card p { font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.app.theme-dark .primary-button:not(.disconnect-button) { color: #24132b; }
+.app.theme-dark .good-status, .app.theme-dark .capability-tag-ready { color: #a4d98d; }
+.app :is(button, select, input, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.app .sidebar button:focus-visible { outline-color: #e8c4f3; }
+.app .app-footer { margin-inline: auto; }
+@media (max-width: 900px) {
+  .app .help-lower-grid, .overview-device-card { grid-template-columns: minmax(0, 1fr); }
+  .overview-connect-action { justify-content: flex-start; border-left: 0; border-top: 1px solid var(--border); padding: 16px 0 0; }
+}
+@media (max-width: 760px) {
+  .app .sidebar { position: static; height: auto; overflow: visible; }
+  .app .main-content { width: 100%; padding: 20px 16px; }
+  .app .sidebar-nav { max-width: 100%; }
+  .app .gesture-profile-actions { max-width: 100%; }
+}
+@media (max-width: 520px) {
+  .app .panel { padding: 16px; }
+  .app .feature-card { padding: 16px !important; }
+  .app .gesture-capability-summary, .app .gesture-threshold-grid, .app .gesture-category-grid, .app .gesture-mapping-fields { grid-template-columns: minmax(0, 1fr); }
+  .overview-connect-action .primary-button { width: 100%; min-width: 0; }
+}
