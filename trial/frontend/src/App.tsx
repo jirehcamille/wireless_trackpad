@@ -805,16 +805,16 @@ function App() {
             <h1>{activePage}</h1>
             <p>
               {activePage === 'Overview'
-                ? 'Device connection and status'
+                ? 'Manage your trackpad connection and device information.'
                 : activePage === 'Point & Click'
-                  ? 'Configure touch sensitivity and button functions.'
+                  ? 'Adjust pointer sensitivity and tap behavior.'
                   : activePage === 'Scroll & Zoom'
                     ? 'Configure scrolling behavior and zoom gestures.'
                     : activePage === 'Gestures'
                       ? 'Assign actions to supported trackpad gestures.'
                       : activePage === 'Settings'
                         ? 'Application and device preferences'
-                        : 'Get help, view tutorials, and learn about Trackpad Studio.'}
+                        : 'Setup instructions, troubleshooting, and application information.'}
             </p>
           </div>
         </header>
@@ -852,14 +852,8 @@ function App() {
 
                 <div className="device-status-list">
                   <div className="device-status-row">
-                    <span><Icon name="overview" /> Windows HID</span>
+                    <span><Icon name="overview" /> Windows mouse (HID)</span>
                     <strong className="muted-status">Status unavailable to this app</strong>
-                  </div>
-                  <div className="device-status-row">
-                    <span><Icon name="bluetooth" /> Companion GATT</span>
-                    <strong className={connectedDevice ? 'good-status' : 'muted-status'}>
-                      {chromeGattStatus}
-                    </strong>
                   </div>
                   <div className="device-status-row">
                     <span>Connection Type</span>
@@ -902,30 +896,6 @@ function App() {
               </div>
             </section>
 
-            <section className="panel recent-activity-card">
-              <h2>Current Status</h2>
-              <div className="activity-row">
-                <span className={`status-dot ${connectedDevice ? 'connected' : ''}`} />
-                <strong>Trackpad connection</strong>
-                <span>{connectedDevice ? 'Connected' : 'Not connected'}</span>
-              </div>
-              <div className="activity-row">
-                <span className={`status-dot ${configurationReady ? 'connected' : ''}`} />
-                <strong>Gesture configuration</strong>
-                <span>
-                  {configurationReady
-                    ? 'Read from device'
-                    : connectedDevice
-                      ? 'Waiting for device data'
-                      : 'Connect to read configuration'}
-                </span>
-              </div>
-              <div className="activity-row">
-                <span className="status-dot connected" />
-                <strong>Active gesture profile</strong>
-                <span>{activeGestureProfile.name}</span>
-              </div>
-            </section>
           </div>
         )}
 
@@ -957,26 +927,6 @@ function App() {
                   ? `Device sensitivity: ${connectedDevice.sensitivity.toFixed(2)}x`
                   : 'Connect the device to apply sensitivity changes.'}
               </p>
-            </section>
-
-            <section className="panel feature-card">
-              <div className="feature-heading">
-                <Icon name="settings" />
-                <div>
-                  <h2>Physical Buttons</h2>
-                  <p>Trackpad buttons (hardware) and their current functions.</p>
-                </div>
-              </div>
-              <div className="button-function-row">
-                <strong>Button 1</strong>
-                <span>Left Click</span>
-                <span className="planned-badge">Planned</span>
-              </div>
-              <div className="button-function-row">
-                <strong>Button 2</strong>
-                <span>Right Click</span>
-                <span className="planned-badge">Planned</span>
-              </div>
             </section>
 
             <section className="panel feature-card">
@@ -1045,24 +995,6 @@ function App() {
                   }))
                 }
               />
-              <label className="select-control">
-                <span>Zoom Gesture</span>
-                <select
-                  value={activeGestureProfile.categories.pinches ? 'pinch' : 'off'}
-                  onChange={(event) =>
-                    updateActiveGestureProfile((profile) => ({
-                      ...profile,
-                      categories: {
-                        ...profile.categories,
-                        pinches: event.target.value === 'pinch',
-                      },
-                    }))
-                  }
-                >
-                  <option value="pinch">Pinch (In / Out)</option>
-                  <option value="off">Disabled</option>
-                </select>
-              </label>
             </section>
           </div>
         )}
@@ -1075,6 +1007,7 @@ function App() {
               {appPreferences.showConfigurationNotifications && (
                 <p role="status" aria-live="polite">{saveFeedback}</p>
               )}
+              <span>{configurationReady ? 'Gesture profile ready to apply.' : connectedDevice ? 'Waiting for device configuration.' : ''}</span>
               {!connectedDevice && (
                 <span>Changes are saved in this browser. Connect to transfer supported settings.</span>
               )}
@@ -1088,7 +1021,7 @@ function App() {
               }
               onClick={applyGestureProfile}
             >
-              {applyingProfile ? 'Saving…' : 'Save Changes'}
+              {applyingProfile ? 'Saving…' : 'Apply gesture settings'}
             </button>
           </div>
         )}
@@ -1137,15 +1070,7 @@ function App() {
                   }))
                 }
               />
-              <div className="setting-row">
-                <div>
-                  <strong>Connection Timeout</strong>
-                  <span>Managed by Windows and your browser.</span>
-                </div>
-                <select aria-label="Connection timeout" disabled value="managed">
-                  <option value="managed">Browser managed</option>
-                </select>
-              </div>
+              <p className="control-hint">Connection timing is managed by Windows and the browser.</p>
             </section>
 
             <section className="panel settings-card">
@@ -1177,42 +1102,12 @@ function App() {
               />
             </section>
 
-            <section className="panel settings-card config-sync-card">
-              <div className="feature-heading">
-                <Icon name="settings" />
-                <div>
-                  <h2>Configuration Synchronization</h2>
-                </div>
-              </div>
-              <div className="sync-state">
-                <span
-                  className={`status-dot ${
-                    connectedDevice && configurationReady ? 'connected' : ''
-                  }`}
-                />
-                <div>
-                  <strong>
-                    {configurationReady
-                      ? 'Configuration loaded'
-                      : connectedDevice
-                        ? 'Reading configuration…'
-                        : 'Not connected'}
-                  </strong>
-                  <span>
-                    {configurationReady
-                      ? 'Select Save Changes to transfer edits to the device.'
-                      : 'Connect your trackpad to read and save its configuration.'}
-                  </span>
-                </div>
-              </div>
-            </section>
-
             <section className="panel restore-card">
               <div>
                 <h2>Restore Defaults</h2>
                 <p>Reset app preferences and gesture configurations to their defaults.</p>
               </div>
-              <button className="secondary-button" onClick={restoreAppDefaults}>
+              <button className="secondary-button" onClick={() => { if (window.confirm('Reset application preferences and gesture profiles?')) restoreAppDefaults() }}>
                 Restore Defaults
               </button>
             </section>
@@ -1221,62 +1116,28 @@ function App() {
 
         {activePage === 'Help & About' && (
           <div className="help-page">
-            <section className="help-section">
-              <h2>Help Guides</h2>
-              <div className="help-card-grid">
-                <button className="help-card" onClick={() => setActivePage('Overview')}>
-                  <Icon name="overview" />
-                  <span><strong>Getting Started</strong><small>Connect and set up your trackpad.</small></span>
-                  <b aria-hidden="true">›</b>
-                </button>
-                <button className="help-card" onClick={() => setActivePage('Overview')}>
-                  <Icon name="bluetooth" />
-                  <span><strong>Bluetooth Pairing</strong><small>Connect and manage your device.</small></span>
-                  <b aria-hidden="true">›</b>
-                </button>
-                <button className="help-card" onClick={() => setActivePage('Gestures')}>
-                  <Icon name="gestures" />
-                  <span><strong>Configuration Guide</strong><small>Customize gestures and settings.</small></span>
-                  <b aria-hidden="true">›</b>
-                </button>
-              </div>
-            </section>
-
-            <section className="help-section">
-              <h2>Tutorials</h2>
-              <div className="help-card-grid">
-                <button className="help-card" onClick={() => setActivePage('Point & Click')}>
-                  <Icon name="pointer" />
-                  <span><strong>Point & Click</strong><small>Adjust sensitivity and button functions.</small></span>
-                  <b aria-hidden="true">›</b>
-                </button>
-                <button className="help-card" onClick={() => setActivePage('Scroll & Zoom')}>
-                  <Icon name="scroll" />
-                  <span><strong>Scroll & Zoom</strong><small>Configure scrolling and zoom controls.</small></span>
-                  <b aria-hidden="true">›</b>
-                </button>
-                <button className="help-card" onClick={() => setActivePage('Gestures')}>
-                  <Icon name="gestures" />
-                  <span><strong>Gestures</strong><small>Set up one- and two-finger gestures.</small></span>
-                  <b aria-hidden="true">›</b>
-                </button>
-              </div>
-            </section>
-
             <div className="help-lower-grid">
               <section className="panel faq-card">
-                <h2>FAQs</h2>
+                <h2>User guide & troubleshooting</h2>
                 <details open>
                   <summary>How do I connect my trackpad?</summary>
-                  <p>Open Overview, select Connect Device, choose your ESP32 trackpad, and approve Bluetooth access.</p>
+                  <p>Turn on the trackpad. Pair it in Windows Bluetooth settings for mouse input. In Overview, select Connect Device, choose your ESP32 trackpad, and approve browser Bluetooth access.</p>
                 </details>
                 <details>
-                  <summary>Why are gestures not working?</summary>
+                  <summary>How do I configure gestures?</summary>
                   <p>Check that gesture recognition is enabled, then save the profile while the trackpad is connected. Some firmware versions do not support gesture configuration.</p>
                 </details>
                 <details>
                   <summary>How do I change touch sensitivity?</summary>
                   <p>Open Point & Click and move the sensitivity slider. When connected, the device is updated as you adjust it.</p>
+                </details>
+                <details>
+                  <summary>How do I configure scrolling and zoom?</summary>
+                  <p>Open Scroll &amp; Zoom to edit scrolling direction and pinch recognition. Select Apply gesture settings while connected to transfer the profile.</p>
+                </details>
+                <details>
+                  <summary>Why is battery status unavailable?</summary>
+                  <p>Connect the app to read battery data. The installed firmware must expose a battery reading.</p>
                 </details>
                 <details>
                   <summary>Can I use the trackpad without this app?</summary>
@@ -1298,7 +1159,7 @@ function App() {
                 </details>
                 <details>
                   <summary>Supported Gestures</summary>
-                  <p>One- and two-finger gestures are supported by the current trackpad firmware.</p>
+                  <p>Available gesture mappings depend on the installed firmware and reported capabilities.</p>
                 </details>
                 <details>
                   <summary>Known Limitations</summary>
@@ -1332,8 +1193,7 @@ function App() {
         )}
 
         <footer className="app-footer">
-          Gesture profiles and pointer sensitivity are saved in this browser.
-          Gesture settings are transferred to your trackpad only when Save Changes is selected. Build 0.1.0
+          Trackpad Studio · Build 0.1.0
         </footer>
       </main>
     </div>
